@@ -135,7 +135,8 @@
         "reviewers",
         "adminBypass",
         "manageRuleset",
-        "requiredStatusChecks"
+        "requiredStatusChecks",
+        "deleteBranchOnMerge"
       ],
       "properties": {
         "createRepository": {
@@ -166,6 +167,10 @@
             "pattern": "^[^\\r\\n\\u0000]+$"
           },
           "description": "Exact GitHub check contexts that must pass before a protected branch can be updated."
+        },
+        "deleteBranchOnMerge": {
+          "type": "boolean",
+          "description": "Ask GitHub to delete merged pull-request head branches automatically."
         }
       }
     },

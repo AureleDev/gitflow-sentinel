@@ -372,6 +372,29 @@ function applyGitHubDefaultBranch(transaction, action) {
   return { kind: "github-default-branch", branchName: action.branchName, reversible: false };
 }
 
+function applyGitHubDeleteBranchOnMerge(transaction, action) {
+  const root = transaction.plan.root;
+  const remote = run("git", ["-C", root, "remote", "get-url", "origin"], root);
+  if (isFailure(remote)) throw new Error("Plan is stale: the GitHub origin is no longer available.");
+  const current = inspectGitHubProvider(root, String(remote));
+  if (
+    current.slug !== action.precondition.slug ||
+    current.deleteBranchOnMerge !== action.precondition.deleteBranchOnMerge
+  ) {
+    throw new Error("Plan is stale: GitHub merged-branch cleanup setting changed after inspection.");
+  }
+  const result = run(
+    "gh",
+    ["api", "--method", "PATCH", `repos/${current.slug}`, "-F", "delete_branch_on_merge=true"],
+    root,
+    { timeout: 30_000 },
+  );
+  if (isFailure(result)) throw new Error(`Could not enable GitHub merged-branch cleanup: ${result.message}`);
+  const verified = inspectGitHubProvider(root, String(remote));
+  if (!verified.deleteBranchOnMerge) throw new Error("GitHub merged-branch cleanup verification failed.");
+  return { kind: "github-delete-branch-on-merge", reversible: false };
+}
+
 function applyGitHubRuleset(transaction, action) {
   const remote = run("git", ["-C", transaction.plan.root, "remote", "get-url", "origin"], transaction.plan.root);
   if (isFailure(remote)) throw new Error("Plan is stale: the GitHub origin is no longer available.");
@@ -414,6 +437,7 @@ function applyAction(transaction, journalFile, action) {
       "github-create": (value) => applyGitHubCreate(transaction, value),
       "github-push-branch": (value) => applyGitHubPushBranch(transaction, value),
       "github-default-branch": (value) => applyGitHubDefaultBranch(transaction, value),
+      "github-delete-branch-on-merge": (value) => applyGitHubDeleteBranchOnMerge(transaction, value),
       "github-ruleset": (value) => applyGitHubRuleset(transaction, value),
     },
   });
@@ -576,6 +600,10 @@ function reconcileInFlight(transaction, journalFile, r3Resolutions = new Map()) 
       } else if (action.type === "github-default-branch") {
         if (current.defaultBranch !== action.branchName) {
           throw new Error(`Cannot accept ${action.id}: GitHub default branch is not ${action.branchName}.`);
+        }
+      } else if (action.type === "github-delete-branch-on-merge") {
+        if (!current.deleteBranchOnMerge) {
+          throw new Error(`Cannot accept ${action.id}: automatic merged-branch deletion is not enabled.`);
         }
       } else {
         const available = new Set(current.remoteBranches);

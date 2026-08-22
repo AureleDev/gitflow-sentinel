@@ -46,7 +46,7 @@ const PATTERNS = [
 const ASSIGNMENT_RE = /[\w-]*(?:api[_-]?key|apikey|secret|token|passwd|password|client[_-]?secret|access[_-]?key|private[_-]?key|authorization|bearer|credential|connection[_-]?string)[\w-]*\s*[:=]\s*(['"]?)([^\s'"]{12,})\1/i;
 
 // Values that look high-entropy but are benign — avoid blocking real commits.
-const ENTROPY_ALLOW = /^([0-9a-f]{7,40}|[0-9A-Za-z]{8}-[0-9A-Za-z]{4}-[0-9A-Za-z]{4}-[0-9A-Za-z]{4}-[0-9A-Za-z]{12}|sha\d*-|\$\{|process\.env|import\.meta)/i;
+const ENTROPY_ALLOW = /^([0-9a-f]{7,40}|[0-9A-Za-z]{8}-[0-9A-Za-z]{4}-[0-9A-Za-z]{4}-[0-9A-Za-z]{4}-[0-9A-Za-z]{12}|sha\d*-|`?\$\{|process\.env|import\.meta)/i;
 
 function shannon(str) {
   const freq = {};

@@ -17,6 +17,7 @@ export function parseProjectArgs(argv, { profile = true, output = true, json = t
     githubOwner: "",
     strategy: "",
     reviewers: undefined,
+    githubRuleset: "",
     json: false,
     output: "",
     remote: false,
@@ -34,6 +35,7 @@ export function parseProjectArgs(argv, { profile = true, output = true, json = t
       githubOwner: false,
       strategy: false,
       reviewers: false,
+      githubRuleset: false,
     },
   };
   let positional = false;
@@ -61,6 +63,7 @@ export function parseProjectArgs(argv, { profile = true, output = true, json = t
     else if (profile && value === "--github-owner") { args.githubOwner = nextValue(argv, i, value); args.provided.githubOwner = true; i += 1; }
     else if (profile && value === "--strategy") { args.strategy = nextValue(argv, i, value); args.provided.strategy = true; i += 1; }
     else if (profile && value === "--reviewers") { args.reviewers = Number(nextValue(argv, i, value)); args.provided.reviewers = true; i += 1; }
+    else if (profile && value === "--github-ruleset") { args.githubRuleset = nextValue(argv, i, value); args.provided.githubRuleset = true; i += 1; }
     else if (output && value === "--output") { args.output = nextValue(argv, i, value); i += 1; }
     else if (value === "--remote") args.remote = true;
     else if (value === "--offline") args.offline = true;
@@ -86,6 +89,9 @@ export function parseProjectArgs(argv, { profile = true, output = true, json = t
   }
   if (profile && args.reviewers !== undefined && (!Number.isInteger(args.reviewers) || args.reviewers < 0 || args.reviewers > 10)) {
     throw new Error("--reviewers must be an integer between 0 and 10.");
+  }
+  if (profile && args.githubRuleset && !["required", "off"].includes(args.githubRuleset)) {
+    throw new Error("--github-ruleset must be required or off.");
   }
   if (args.remote && args.offline) throw new Error("--remote and --offline cannot be used together.");
   if (args.offline) args.remote = false;

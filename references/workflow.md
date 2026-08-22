@@ -91,6 +91,26 @@ self-review deadlock without allowing direct pushes to `main` or `dev`.
 Hardened configurations require an independent review. A pull-request-only
 administrator bypass is available only as an explicit configuration choice.
 
+GitHub Free supports the complete ruleset path for public repositories. For a
+private repository where GitHub does not expose rulesets or protected branches,
+Sentinel fails closed by default and explains the missing capability. After an
+explicit decision, `--github-ruleset off` records a limited mode: local guards,
+CI reporting, remote branch synchronization and merged-branch cleanup remain
+available, but CI cannot be described as a merge gate.
+
+## Branch hygiene
+
+`gitflow-sentinel cleanup [path] --remote` is read-only by default. It identifies
+only configured short-lived branch prefixes. A local branch is eligible when it
+is fully merged into `dev` (or `main` for release/hotfix), is inactive and is not
+checked out in any worktree. A remote branch additionally needs a merged PR whose
+recorded head OID exactly matches the current remote tip.
+
+Local deletion is R2. Each remote deletion is a separate R3 approval. Protected,
+legacy, active, changed and unmerged branches are retained. `status`, `doctor`,
+`plan` and `verify` continue reporting eligible leftovers; GitHub automatic head
+branch deletion prevents new merged PR branches from accumulating.
+
 ## Recovery and ownership
 
 Transaction journals and exact backups live under `.git/sentinel/` and are not
@@ -117,6 +137,7 @@ mutation is blocked if an exact backup would persist a high-confidence secret.
 
 Contributors start short branches from `dev`, run the approved checks, leave a
 commit checkpoint, and open a pull request to `dev`. Validated release or hotfix
-routes promote work to `main`. Push, merge, branch deletion and publication
-remain explicit actions; the Stop hook continues the agent once when closure is
-missing and then releases a repeated stop to avoid an infinite loop.
+routes promote work to `main`. After an approved merge, the unchanged short
+branch is removed locally and remotely. Push, merge, branch deletion and
+publication remain explicit actions; the Stop hook continues the agent once when
+closure is missing and then releases a repeated stop to avoid an infinite loop.

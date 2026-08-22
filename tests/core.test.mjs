@@ -64,9 +64,16 @@ import {
   filePathsTouchRoot,
 } from "../assets/templates/runtime/.gitflow-sentinel/core/event.mjs";
 import { DEFAULTS, validateConfig } from "../assets/templates/runtime/.gitflow-sentinel/core/config.mjs";
+import { scanDiff } from "../assets/templates/runtime/.gitflow-sentinel/core/secrets.mjs";
 import { evaluate, partition } from "../assets/templates/runtime/.gitflow-sentinel/core/policy.mjs";
 import { ACTIVATE_PREPARE_COMMAND, LEGACY_ACTIVATE_PREPARE_COMMAND, run } from "../scripts/lib.mjs";
 import { discoverLocalWorkflowChecks } from "../scripts/core/workflow-checks.mjs";
+import {
+  applyBranchCleanup,
+  inspectLocalBranchHygiene,
+  planBranchCleanup,
+  selectMergedRemoteBranches,
+} from "../scripts/core/branch-hygiene.mjs";
 
 function tempProject(prefix = "sentinel-test-") {
   return mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -111,6 +118,12 @@ test("semantic validators reject unsafe types", () => {
   const secretErrors = validateDesiredState(loaded);
   assert.ok(secretErrors.some((error) => error.message.includes("secret-like")));
   assert.ok(secretErrors.some((error) => error.field === "unexpected"));
+});
+
+test("secret scanning allows dynamic template assignments but blocks static high-entropy values", () => {
+  assert.deepEqual(scanDiff("+const token = `${item.id}:${item.hash}`;"), []);
+  const staticValue = ["static", "secret", "value", "ABCD1234"].join("-");
+  assert.equal(scanDiff(`+const token = ${staticValue};`).length, 1);
 });
 
 test("failed subprocess diagnostics redact secret-like output", () => {
@@ -355,6 +368,8 @@ test("planner never mutates an unreadable GitHub ruleset", (t) => {
     slug: "example/repository",
     visibility: "private",
     defaultBranch: "main",
+    deleteBranchOnMerge: false,
+    remotePolicy: { capability: "ruleset", reason: "fixture" },
     permissions: { viewer: "ADMIN" },
     remoteBranches: ["main"],
     ruleset: { readable: false, present: false },
@@ -364,6 +379,40 @@ test("planner never mutates an unreadable GitHub ruleset", (t) => {
   assert.equal(plan.actions.some((action) => action.type === "github-ruleset"), false);
   assert.ok(plan.recommendations.some((item) =>
     item.module === "github" && item.severity === "error" && item.message.includes("cannot be read")));
+});
+
+test("unsupported private GitHub protection fails closed until limited mode is explicit", (t) => {
+  const root = tempProject("sentinel-limited-github-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  git(root, "init", "-b", "main");
+  const snapshot = inspectProject(root);
+  snapshot.provider.github = {
+    checked: true,
+    available: true,
+    authenticated: true,
+    connected: true,
+    slug: "example/private-repository",
+    visibility: "private",
+    defaultBranch: "main",
+    deleteBranchOnMerge: true,
+    remotePolicy: { capability: "unavailable", reason: "private plan fixture" },
+    permissions: { viewer: "ADMIN" },
+    remoteBranches: ["main"],
+    remoteBranchTips: {},
+    ruleset: { readable: false, present: false },
+  };
+  const loaded = loadDesiredState(root, snapshot, { profile: "standard" });
+  const requiredPlan = buildPlan(root, snapshot, loaded.config, loaded);
+  assert.equal(requiredPlan.actions.some((action) => action.type === "github-ruleset"), false);
+  assert.ok(requiredPlan.recommendations.some((item) =>
+    item.severity === "error" && item.message.includes("unavailable")));
+
+  const limited = structuredClone(loaded.config);
+  limited.github.manageRuleset = false;
+  const limitedPlan = buildPlan(root, snapshot, limited, { ...loaded, config: limited });
+  assert.equal(limitedPlan.recommendations.some((item) => item.severity === "error"), false);
+  assert.ok(limitedPlan.recommendations.some((item) =>
+    item.severity === "info" && item.message.includes("explicitly disabled")));
 });
 
 test("Git Flow remote repair plans push, default branch, and ruleset as separate R3 actions", (t) => {
@@ -384,6 +433,8 @@ test("Git Flow remote repair plans push, default branch, and ruleset as separate
     slug: "example/repository",
     visibility: "public",
     defaultBranch: "main",
+    deleteBranchOnMerge: false,
+    remotePolicy: { capability: "ruleset", reason: "fixture" },
     permissions: { viewer: "ADMIN" },
     remoteBranches: ["main"],
     ruleset: {
@@ -402,10 +453,98 @@ test("Git Flow remote repair plans push, default branch, and ruleset as separate
   assert.deepEqual(remoteActions.map((action) => action.type), [
     "github-push-branch",
     "github-default-branch",
+    "github-delete-branch-on-merge",
     "github-ruleset",
   ]);
   assert.equal(remoteActions[0].branchName, "dev");
   assert.equal(remoteActions[1].branchName, "dev");
+});
+
+test("branch cleanup deletes only fully merged inactive short-lived branches", (t) => {
+  const root = tempProject("sentinel-branch-cleanup-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  git(root, "init", "-b", "main");
+  git(root, "config", "user.email", "sentinel@example.invalid");
+  git(root, "config", "user.name", "Sentinel Test");
+  writeFileSync(path.join(root, "seed.txt"), "seed\n");
+  git(root, "add", "seed.txt");
+  git(root, "commit", "-m", "test: seed cleanup fixture");
+  git(root, "branch", "dev");
+  git(root, "switch", "-c", "codex/completed", "dev");
+  writeFileSync(path.join(root, "completed.txt"), "done\n");
+  git(root, "add", "completed.txt");
+  git(root, "commit", "-m", "test: complete short branch");
+  git(root, "switch", "dev");
+  git(root, "merge", "--no-ff", "codex/completed", "-m", "test: merge short branch");
+  git(root, "branch", "codex/unmerged", "main");
+  git(root, "switch", "codex/unmerged");
+  writeFileSync(path.join(root, "unmerged.txt"), "work in progress\n");
+  git(root, "add", "unmerged.txt");
+  git(root, "commit", "-m", "test: keep unmerged short branch");
+  git(root, "switch", "dev");
+
+  const snapshot = inspectProject(root);
+  const desired = loadDesiredState(root, snapshot, { profile: "standard" }).config;
+  const hygiene = inspectLocalBranchHygiene(root, desired);
+  assert.deepEqual(hygiene.merged.map((item) => item.branch), ["codex/completed"]);
+  assert.equal(hygiene.merged[0].deletable, true);
+
+  const plan = planBranchCleanup(root, desired);
+  const result = applyBranchCleanup(plan, desired, null, {
+    approval: plan.hash,
+    localApproval: `${plan.approvals.local.id}:${plan.approvals.local.hash}`,
+  });
+  assert.deepEqual(result.deletedLocal.map((item) => item.branch), ["codex/completed"]);
+  assert.equal(git(root, "branch", "--list", "codex/completed"), "");
+  assert.notEqual(git(root, "branch", "--list", "codex/unmerged"), "");
+});
+
+test("branch cleanup retains a merged branch while it is active", (t) => {
+  const root = tempProject("sentinel-active-cleanup-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  git(root, "init", "-b", "main");
+  git(root, "config", "user.email", "sentinel@example.invalid");
+  git(root, "config", "user.name", "Sentinel Test");
+  writeFileSync(path.join(root, "seed.txt"), "seed\n");
+  git(root, "add", "seed.txt");
+  git(root, "commit", "-m", "test: seed active cleanup fixture");
+  git(root, "branch", "dev");
+  git(root, "branch", "codex/already-merged", "dev");
+  git(root, "switch", "codex/already-merged");
+  const desired = loadDesiredState(root, inspectProject(root), { profile: "standard" }).config;
+  const hygiene = inspectLocalBranchHygiene(root, desired);
+  assert.equal(hygiene.merged[0].branch, "codex/already-merged");
+  assert.equal(hygiene.merged[0].deletable, false);
+  assert.equal(hygiene.merged[0].reason, "active branch");
+});
+
+test("remote branch cleanup requires a merged PR at the exact current tip", () => {
+  const desired = {
+    vcs: {
+      stableBranch: "main",
+      integrationBranch: "dev",
+      legacyBranch: "master",
+      protectedBranches: ["main", "dev"],
+    },
+  };
+  const merged = selectMergedRemoteBranches({
+    remoteBranches: ["main", "dev", "codex/exact", "codex/advanced", "feat/open"],
+    remoteBranchTips: {
+      "codex/exact": "tip-exact",
+      "codex/advanced": "tip-new",
+      "feat/open": "tip-open",
+    },
+    pullRequests: [
+      { number: 10, mergedAt: "2026-08-22T10:00:00Z", headRefName: "codex/exact", baseRefName: "dev", headRefOid: "tip-exact" },
+      { number: 11, mergedAt: "2026-08-22T10:00:00Z", headRefName: "codex/advanced", baseRefName: "dev", headRefOid: "tip-old" },
+      { number: 12, mergedAt: null, headRefName: "feat/open", baseRefName: "dev", headRefOid: "tip-open" },
+    ],
+    desired,
+    policy: { shortBranchPrefixes: ["codex", "feat"] },
+  });
+  assert.deepEqual(merged.map((item) => item.branch), ["codex/exact"]);
+  assert.equal(merged[0].pullRequest, 10);
+  assert.equal(merged[0].deletable, true);
 });
 
 test("all registered modules expose the deterministic lifecycle contract", () => {
@@ -931,6 +1070,15 @@ test("Git Flow is the default, explicit trunk is preserved, and existing config 
   assert.equal(overridden.plan.desiredState.vcs.integrationBranch, "dev");
   assert.equal(overridden.loaded.source, "file-migration");
   assert.equal(overridden.plan.actions.some((action) => action.target === "sentinel.config.json"), true);
+
+  const limitedGitHub = createPlanFor(root, "standard", [], {
+    profile: "standard",
+    modules: [],
+    githubRuleset: "off",
+    provided: { githubRuleset: true },
+  });
+  assert.equal(limitedGitHub.plan.desiredState.github.manageRuleset, false);
+  assert.equal(limitedGitHub.loaded.source, "file-migration");
 });
 
 test("integration branch creation is transactional and rollback preserves later branch work", (t) => {

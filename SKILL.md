@@ -28,6 +28,9 @@ steps below and never answer approval prompts on the user's behalf.
 7. Show the risk groups and obtain the required approvals.
 8. Apply the exact plan hash.
 9. Run `gitflow-sentinel verify` and report any remaining drift.
+10. Preview `gitflow-sentinel cleanup <path> [--remote]`; remove only exact,
+    approved, fully merged short-lived branches and retain protected, active,
+    changed, checked-out, or unmerged branches.
 
 Never commit, push, publish, create a remote, modify GitHub settings, expose a
 secret, or delete content without the action-specific approval required by the

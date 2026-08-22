@@ -127,6 +127,20 @@ workflow below so every finding and approval stays visible in the conversation.
    their current hash with `/hooks`; configured files alone do not prove that a
    host has activated them.
 
+   Then preview merged short-lived branch hygiene. Add `--remote` only when
+   remote state was authorized:
+
+   ```bash
+   gitflow-sentinel cleanup <path> [--remote]
+   ```
+
+   Delete only items from that exact plan after the displayed R2/R3 approvals.
+   Never delete protected, active, checked-out, changed, or unmerged branches.
+
+   When GitHub reports that rulesets are unavailable, do not describe CI as a
+   merge gate. Offer `--github-ruleset off` only after the user explicitly
+   accepts limited mode; otherwise keep remote enforcement as an open blocker.
+
 10. Report created, preserved, deferred, and failed items. Never claim GitHub protection, CI, or rollback succeeded without verification evidence.
 
 ## Recovery

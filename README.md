@@ -61,6 +61,11 @@ Le parcours manuel équivalent reste disponible :
 gitflow-sentinel setup
 ```
 
+Au premier passage, ce parcours demande la stratégie de branches et, si aucun
+dépôt GitHub n’est relié, propose en une seule séquence sa création, son
+propriétaire et sa visibilité. Chaque écriture GitHub reste affichée et
+approuvée séparément.
+
 Un audit sans aucune écriture :
 
 ```bash
@@ -97,6 +102,26 @@ Le profil `standard` est le comportement recommandé :
 | Sécurité | Détection de secrets, Dependabot et contrôles adaptés au projet |
 | Transactions | Plan immuable, sauvegardes, reprise, rollback et désinstallation ciblée |
 
+### GitHub gratuit ou payant
+
+Sentinel détecte les capacités réelles du dépôt au lieu de supposer qu’un
+abonnement est présent. GitHub documente les mêmes disponibilités pour les
+[rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets)
+et les [branches protégées](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) :
+
+| Situation | Comportement |
+|---|---|
+| Dépôt public, GitHub Free compris | Ruleset, PR obligatoires et CI requise lorsque l’API et les permissions le permettent |
+| Dépôt privé avec GitHub Pro, Team ou Enterprise | Même protection distante complète |
+| Dépôt privé sans protection de branches disponible | Hooks et CI continuent de fonctionner ; Sentinel signale l’absence de blocage distant et ne déclare pas le dépôt protégé |
+
+Dans ce dernier cas, le parcours peut enregistrer un **mode limité explicite**
+avec `--github-ruleset off`. Ce choix signifie que la CI informe, mais ne peut
+pas empêcher seule un push direct ou une fusion.
+[GitHub Actions reste gratuit](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
+sur les exécuteurs standards des dépôts publics ; les dépôts privés utilisent
+le quota inclus dans leur forfait, puis la facturation ou les limites du compte.
+
 Git Flow est proposé par défaut. Une personne qui préfère volontairement un
 modèle trunk peut le refuser pendant le parcours ou utiliser :
 
@@ -127,6 +152,8 @@ Les garde-fous appliquent notamment ces règles :
 - aucun commit ou push direct sur une branche protégée ;
 - commits conventionnels et détection de secrets avant le push ;
 - PR de branche courte vers `dev`, puis promotion contrôlée vers `main` ;
+- suppression après fusion des branches courtes dont la pointe n’a pas changé,
+  avec aperçu et approbations séparées pour le local et le distant ;
 - à la fin d’une tâche, rappel bloquant une fois si le travail n’est pas
   commité, poussé ou présenté dans une PR ; la seconde tentative est libérée
   afin qu’un service externe indisponible ne crée jamais une boucle infinie.
@@ -135,11 +162,11 @@ Les hooks locaux restent une défense en profondeur contournable. La CI requise
 et les rulesets GitHub vérifiés constituent l’autorité partagée.
 
 Sur un dépôt personnel, une revue obligatoire créerait une impasse : GitHub
-interdit au propriétaire d’approuver sa propre PR. Le profil standard conserve
-donc la PR et sa trace d’audit, mais autorise les administrateurs à contourner
-les règles **uniquement depuis une PR**. Le push direct sur `main` ou `dev`
-reste interdit ; ce comportement peut être désactivé avec
-`github.adminBypass: "none"`.
+interdit au propriétaire d’approuver sa propre PR. Le profil `standard` exige
+donc une PR et les contrôles CI déclarés, sans exiger de revue ni accorder de
+contournement administrateur. Le profil `hardened` exige une revue indépendante.
+`github.adminBypass: "pull_request"` reste une option explicite pour une équipe
+qui en accepte le compromis ; ce contournement n’est jamais activé par défaut.
 
 ## Comment Sentinel applique une configuration
 
@@ -165,7 +192,11 @@ flowchart TD
 | R3 | Push, dépôt GitHub, branche par défaut, ruleset, secret ou publication | Une confirmation par action |
 
 Une modification du commit, du worktree, d’un fichier concerné ou de l’état
-GitHub rend le plan périmé. Sentinel refuse alors de l’appliquer.
+GitHub rend le plan périmé. Sentinel refuse alors de l’appliquer. Le parcours
+guidé attend une courte fenêtre de stabilité ; si seul l’état observé change
+et que les actions restent strictement identiques, il affiche le nouveau hash
+et demande une confirmation concise. Une action modifiée déclenche toujours
+une revue complète.
 
 ## Réparer un projet déjà configuré
 
@@ -179,7 +210,22 @@ gitflow-sentinel verify --remote
 
 Le plan peut notamment proposer la mise à jour du runtime, l’activation de
 `core.hooksPath`, la création locale de `dev`, son push, sa sélection comme
-branche GitHub par défaut et l’extension du ruleset à `main` et `dev`.
+branche GitHub par défaut et l’extension du ruleset à `main` et `dev`. La
+vérification contrôle aussi que chaque contexte CI exigé par le ruleset
+correspond à un job présent dans les workflows locaux.
+
+Les espaces finaux ou fins de fichiers déjà présents dans les changements sont
+signalés séparément comme dette de qualité. Sentinel ne les réécrit pas.
+
+Pour surveiller puis retirer uniquement les branches courtes déjà fusionnées :
+
+```bash
+gitflow-sentinel cleanup --remote
+```
+
+Cette première commande ne supprime rien. Elle conserve les branches protégées,
+actives, utilisées par un worktree, modifiées après leur PR ou non fusionnées,
+et affiche les approbations exactes nécessaires avant `--apply`.
 
 Dans un dépôt sans premier commit, Git ne peut pas encore matérialiser `dev`.
 Sentinel signale cet état comme incomplet au lieu de prétendre être conforme ;
@@ -196,6 +242,7 @@ la branche est proposée dès qu’un commit initial existe.
 | `gitflow-sentinel verify [path] --remote` | Vérification locale et GitHub |
 | `gitflow-sentinel doctor [path] --remote` | Diagnostic des versions et protections actives |
 | `gitflow-sentinel status [path]` | Transactions et récupération disponible |
+| `gitflow-sentinel cleanup [path] --remote` | Aperçu sûr des branches fusionnées devenues inutiles |
 | `gitflow-sentinel rollback <transaction-id>` | Restauration locale exacte |
 | `gitflow-sentinel resume <transaction-id>` | Reprise d’une transaction interrompue |
 | `gitflow-sentinel update [path]` | Nouveau plan contre la configuration enregistrée |
@@ -212,7 +259,8 @@ gitflow-sentinel check . --approve <check-hash> -- npm test
 ## Limites de l’alpha
 
 - La création GitHub, les push, le changement de branche par défaut et les
-  rulesets restent volontairement des actions R3 séparées.
+  rulesets restent volontairement des actions R3 séparées, même lorsque
+  `setup` les enchaîne dans un seul parcours guidé.
 - Un dossier vide sans identité Git ou premier commit demande encore la
   finalisation explicite du checkpoint initial avant la création de `dev`.
 - La confiance d’un hook Codex doit être accordée dans `/hooks` après chaque

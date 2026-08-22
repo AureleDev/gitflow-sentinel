@@ -19,8 +19,11 @@ export function githubLocalState(remote) {
     connected: false,
     visibility: "",
     defaultBranch: "",
+    deleteBranchOnMerge: null,
+    remotePolicy: { capability: "unchecked", reason: "Remote inspection was not requested." },
     permissions: {},
     remoteBranches: [],
+    remoteBranchTips: {},
     ruleset: { readable: false, present: false },
   };
 }
@@ -34,6 +37,7 @@ function parseJsonResult(result, fallback) {
 export function normalizeRuleset(value) {
   if (!value) return { readable: true, present: false };
   const pullRequest = (value.rules || []).find((rule) => rule.type === "pull_request");
+  const statusChecks = (value.rules || []).find((rule) => rule.type === "required_status_checks");
   const bypassActors = (value.bypass_actors || []).map((actor) => ({
     actorId: actor.actor_id,
     actorType: actor.actor_type,
@@ -55,6 +59,10 @@ export function normalizeRuleset(value) {
     include: value.conditions?.ref_name?.include || [],
     ruleTypes: (value.rules || []).map((rule) => rule.type).sort(),
     reviewers: pullRequest?.parameters?.required_approving_review_count ?? null,
+    requiredStatusChecks: (statusChecks?.parameters?.required_status_checks || [])
+      .map((check) => check.context)
+      .filter(Boolean)
+      .sort(),
     bypassActors,
     fingerprint: createHash("sha256").update(JSON.stringify(fingerprintSource)).digest("hex"),
   };
@@ -74,10 +82,29 @@ function preservedBypassActors(currentRuleset, adminBypass) {
   return managed ? [...actors, managed] : actors;
 }
 
-export function buildRulesetPayload(branches, reviewers, { adminBypass = "none", currentRuleset = null } = {}) {
+export function buildRulesetPayload(branches, reviewers, {
+  adminBypass = "none",
+  currentRuleset = null,
+  requiredStatusChecks = [],
+} = {}) {
   const currentRules = Array.isArray(currentRuleset?.rules) ? currentRuleset.rules : [];
   const currentPullRequest = currentRules.find((rule) => rule.type === "pull_request");
-  const unmanagedRules = currentRules.filter((rule) => !["deletion", "non_fast_forward", "pull_request"].includes(rule.type));
+  const unmanagedRules = currentRules.filter((rule) => ![
+    "deletion",
+    "non_fast_forward",
+    "pull_request",
+    "required_status_checks",
+  ].includes(rule.type));
+  const managedStatusChecks = requiredStatusChecks.length
+    ? [{
+      type: "required_status_checks",
+      parameters: {
+        do_not_enforce_on_create: true,
+        required_status_checks: [...new Set(requiredStatusChecks)].sort().map((context) => ({ context })),
+        strict_required_status_checks_policy: true,
+      },
+    }]
+    : [];
   return {
     name: RULESET_NAME,
     target: "branch",
@@ -102,17 +129,21 @@ export function buildRulesetPayload(branches, reviewers, { adminBypass = "none",
           required_review_thread_resolution: true,
         },
       },
+      ...managedStatusChecks,
       ...unmanagedRules,
     ],
     bypass_actors: preservedBypassActors(currentRuleset, adminBypass),
   };
 }
 
-export function rulesetMatches(current, branches, reviewers, adminBypass = "none") {
+export function rulesetMatches(current, branches, reviewers, adminBypass = "none", requiredStatusChecks = []) {
   if (!current?.readable || !current.present || current.enforcement !== "active") return false;
   const types = new Set(current.ruleTypes || []);
   if (!["deletion", "non_fast_forward", "pull_request"].every((type) => types.has(type))) return false;
   if (current.reviewers !== reviewers) return false;
+  const actualChecks = [...new Set(current.requiredStatusChecks || [])].sort();
+  const expectedChecks = [...new Set(requiredStatusChecks)].sort();
+  if (JSON.stringify(actualChecks) !== JSON.stringify(expectedChecks)) return false;
   const adminActor = (current.bypassActors || []).find((actor) =>
     actor.actorType === "RepositoryRole" && actor.actorId === ADMIN_REPOSITORY_ROLE_ID);
   if (adminBypass === "pull_request" && adminActor?.bypassMode !== "pull_request") return false;
@@ -150,14 +181,19 @@ export function applyRuleset(root, slug, existingId, payload) {
   );
 }
 
-function remoteBranches(root, timeoutMs) {
+function remoteBranchState(root, timeoutMs) {
   const result = run("git", ["-C", root, "ls-remote", "--heads", "origin"], root, { timeout: timeoutMs });
-  if (isFailure(result)) return [];
-  return String(result)
+  if (isFailure(result)) return { branches: [], tips: {} };
+  const entries = String(result)
     .split(/\r?\n/)
-    .map((line) => line.match(/\srefs\/heads\/(.+)$/)?.[1] || "")
+    .map((line) => line.match(/^(\S+)\s+refs\/heads\/(.+)$/))
     .filter(Boolean)
-    .sort();
+    .map((match) => ({ tip: match[1], branch: match[2] }))
+    .sort((left, right) => left.branch.localeCompare(right.branch));
+  return {
+    branches: entries.map((entry) => entry.branch),
+    tips: Object.fromEntries(entries.map((entry) => [entry.branch, entry.tip])),
+  };
 }
 
 function inspectRuleset(root, slug, timeoutMs) {
@@ -183,14 +219,17 @@ export function inspectGitHubProvider(root, remote, { timeoutMs = DEFAULT_REMOTE
     connected: false,
     visibility: "",
     defaultBranch: "",
+    deleteBranchOnMerge: null,
+    remotePolicy: { capability: "unknown", reason: "Repository capability has not been resolved." },
     permissions: {},
     remoteBranches: [],
+    remoteBranchTips: {},
     ruleset: { readable: false, present: false },
   };
   if (!authenticated || !slug) return base;
   const result = run(
     "gh",
-    ["repo", "view", slug, "--json", "nameWithOwner,visibility,defaultBranchRef,viewerPermission"],
+    ["repo", "view", slug, "--json", "nameWithOwner,visibility,defaultBranchRef,viewerPermission,deleteBranchOnMerge"],
     root,
     { timeout: timeoutMs },
   );
@@ -199,15 +238,29 @@ export function inspectGitHubProvider(root, remote, { timeoutMs = DEFAULT_REMOTE
   if (!parsed.ok || !parsed.value) return base;
   const value = parsed.value;
   const resolvedSlug = value.nameWithOwner || slug;
+  const visibility = String(value.visibility || "").toLowerCase();
+  const ruleset = inspectRuleset(root, resolvedSlug, timeoutMs);
+  const branches = remoteBranchState(root, timeoutMs);
+  const remotePolicy = ruleset.readable
+    ? { capability: "ruleset", reason: "Repository rulesets are readable." }
+    : {
+      capability: "unavailable",
+      reason: visibility === "public"
+        ? "Rulesets should be available for public repositories; check repository permissions and GitHub API access."
+        : "Rulesets and protected branches for private repositories require GitHub Pro, Team, or Enterprise; the API may also be refusing the current permission.",
+    };
   return {
     ...base,
     connected: true,
     slug: resolvedSlug,
-    visibility: String(value.visibility || "").toLowerCase(),
+    visibility,
     defaultBranch: value.defaultBranchRef?.name || "",
+    deleteBranchOnMerge: Boolean(value.deleteBranchOnMerge),
     permissions: { viewer: value.viewerPermission || "" },
-    remoteBranches: remoteBranches(root, timeoutMs),
-    ruleset: inspectRuleset(root, resolvedSlug, timeoutMs),
+    remoteBranches: branches.branches,
+    remoteBranchTips: branches.tips,
+    ruleset,
+    remotePolicy,
   };
 }
 
@@ -215,11 +268,11 @@ export const githubProviderAdapter = {
   id: "github",
   inspect: inspectGitHubProvider,
   buildRulesetPayload,
-  diffRuleset(current, branches, reviewers, adminBypass) {
-    return rulesetMatches(current, branches, reviewers, adminBypass) ? [] : [{ type: "github-ruleset" }];
+  diffRuleset(current, branches, reviewers, adminBypass, requiredStatusChecks = []) {
+    return rulesetMatches(current, branches, reviewers, adminBypass, requiredStatusChecks) ? [] : [{ type: "github-ruleset" }];
   },
   applyRuleset,
-  verifyRuleset(value, branches, reviewers, adminBypass) {
-    return rulesetMatches(normalizeRuleset(value), branches, reviewers, adminBypass);
+  verifyRuleset(value, branches, reviewers, adminBypass, requiredStatusChecks = []) {
+    return rulesetMatches(normalizeRuleset(value), branches, reviewers, adminBypass, requiredStatusChecks);
   },
 };

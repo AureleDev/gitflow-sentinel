@@ -18,7 +18,7 @@ import {
 } from "./core/providers/github.mjs";
 
 function parseArgs(argv) {
-  const args = { projectRoot: ".", apply: false, reviewers: 1, adminBypass: "none" };
+  const args = { projectRoot: ".", apply: false, reviewers: 0, adminBypass: "none", requiredStatusChecks: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const value = argv[i];
     if (value === "--project-root") { args.projectRoot = nextValue(argv, i, value); i += 1; }
@@ -26,6 +26,7 @@ function parseArgs(argv) {
     else if (value === "--dry-run") args.apply = false;
     else if (value === "--reviewers") { args.reviewers = Number(nextValue(argv, i, value)); i += 1; }
     else if (value === "--admin-bypass") { args.adminBypass = nextValue(argv, i, value); i += 1; }
+    else if (value === "--required-status-check") { args.requiredStatusChecks.push(nextValue(argv, i, value)); i += 1; }
     else if (value === "--help" || value === "-h") args.help = true;
     else throw new Error(`Unknown argument: ${value}`);
   }
@@ -35,6 +36,10 @@ function parseArgs(argv) {
   if (!["none", "pull_request"].includes(args.adminBypass)) {
     throw new Error("--admin-bypass must be none or pull_request.");
   }
+  if (args.requiredStatusChecks.some((context) => !context.trim() || /[\r\n\0]/.test(context))) {
+    throw new Error("--required-status-check must be a non-empty single-line check name.");
+  }
+  args.requiredStatusChecks = [...new Set(args.requiredStatusChecks)];
   return args;
 }
 
@@ -58,7 +63,7 @@ function remoteBranchExists(root, branch) {
 function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
-    console.log("Usage: node github-protect.mjs --project-root <path> [--apply] [--reviewers <n>] [--admin-bypass <none|pull_request>]");
+    console.log("Usage: node github-protect.mjs --project-root <path> [--apply] [--reviewers <n>] [--admin-bypass <none|pull_request>] [--required-status-check <context>]");
     return;
   }
   const root = resolveProjectRoot(args.projectRoot);
@@ -93,6 +98,7 @@ function main() {
     console.log(`- would ${existing ? "update" : "create"} dedicated ruleset '${RULESET_NAME}' for ${targets.join(", ")}.`);
     console.log(`- require PR + ${args.reviewers} review(s); block deletion and non-fast-forward pushes.`);
     console.log(`- repository-admin bypass: ${args.adminBypass === "pull_request" ? "pull requests only" : "disabled"}.`);
+    console.log(`- required status checks: ${args.requiredStatusChecks.join(", ") || "none"}.`);
     console.log("- unrelated rulesets and branch-protection settings remain untouched.");
     console.log("\nDry-run only. Re-run with --apply to write the ruleset.");
     return;
@@ -101,6 +107,7 @@ function main() {
   const result = applyRuleset(root, slug, existing?.id, buildRulesetPayload(targets, args.reviewers, {
     adminBypass: args.adminBypass,
     currentRuleset: existingDetail,
+    requiredStatusChecks: args.requiredStatusChecks,
   }));
   if (isFailure(result)) throw new Error(`Ruleset update failed: ${result.message}`);
   let saved;
@@ -108,7 +115,7 @@ function main() {
   const id = saved?.id || existing?.id;
   const verified = id ? readRuleset(root, slug, id) : null;
   if (isFailure(verified)) throw new Error(`Ruleset verification failed: ${verified.message}`);
-  if (!rulesetMatches(normalizeRuleset(verified), targets, args.reviewers, args.adminBypass)) {
+  if (!rulesetMatches(normalizeRuleset(verified), targets, args.reviewers, args.adminBypass, args.requiredStatusChecks)) {
     throw new Error("GitHub did not return the expected active ruleset after the update.");
   }
   console.log(`\nDone. Ruleset ${id} protects ${targets.join(", ")}; unrelated settings were preserved.`);

@@ -25,6 +25,7 @@ const COMMANDS = {
   plan: "plan.mjs",
   apply: "apply.mjs",
   status: "status.mjs",
+  cleanup: "cleanup.mjs",
   rollback: "rollback.mjs",
   resume: "resume.mjs",
   update: "update.mjs",
@@ -52,6 +53,7 @@ Commands:
   plan             Produce an immutable, risk-classified change plan.
   apply            Apply one approved plan transactionally.
   status           Show drift and transaction history.
+  cleanup          Preview or remove only fully merged short-lived branches.
   rollback         Restore a completed local transaction.
   resume           Resume an interrupted transaction.
   update           Plan changes against the current desired state.

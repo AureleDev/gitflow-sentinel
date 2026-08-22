@@ -19,6 +19,7 @@ const ACTION_TYPES = new Set([
   "github-create",
   "github-push-branch",
   "github-default-branch",
+  "github-delete-branch-on-merge",
   "github-ruleset",
 ]);
 const HASH_IGNORED_DIRECTORIES = new Set([

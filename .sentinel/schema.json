@@ -99,7 +99,8 @@
           "uniqueItems": true,
           "items": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "pattern": "^[^\\r\\n\\u0000]+$"
           }
         }
       }
@@ -133,7 +134,9 @@
         "owner",
         "reviewers",
         "adminBypass",
-        "manageRuleset"
+        "manageRuleset",
+        "requiredStatusChecks",
+        "deleteBranchOnMerge"
       ],
       "properties": {
         "createRepository": {
@@ -154,6 +157,20 @@
         },
         "manageRuleset": {
           "type": "boolean"
+        },
+        "requiredStatusChecks": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^\\r\\n\\u0000]+$"
+          },
+          "description": "Exact GitHub check contexts that must pass before a protected branch can be updated."
+        },
+        "deleteBranchOnMerge": {
+          "type": "boolean",
+          "description": "Ask GitHub to delete merged pull-request head branches automatically."
         }
       }
     },

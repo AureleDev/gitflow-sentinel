@@ -28,13 +28,20 @@ discovered.
 - per-action R3 approval;
 - remote read-after-write verification;
 - owned-key and managed-block merges;
-- CI and rulesets as shared enforcement.
+- CI and rulesets as shared enforcement when the provider exposes them;
+- exact-tip and merged-PR proof before proposing remote branch deletion.
 
 ## Boundaries and residual risk
 
 Agent hooks and Git hooks are defense in depth, not security boundaries. A
 process with local control can bypass or replace them. Server-side rules and
 required CI are the shared authority, subject to provider permissions.
+
+Some GitHub plans do not expose rulesets or protected branches for private
+repositories. Sentinel never treats CI alone as equivalent enforcement: it
+reports the missing capability as a blocker unless the desired state explicitly
+accepts limited mode. In that mode, CI provides evidence and detection, not
+prevention of direct pushes or merges.
 
 An applied remote action is not assumed reversible. Rollback restores local
 state and records the remote action so that a separately approved compensating

@@ -61,8 +61,14 @@ export function groupDescription(plan, group) {
 }
 
 export function renderSetupCompletion(snapshot, plan) {
+  const blockers = (plan.recommendations || []).filter((item) => ["decision", "error"].includes(item.severity));
+  if (blockers.length) {
+    return `Les actions applicables sont terminées, mais ${blockers.length} décision(s) ou limite(s) restent ouvertes. Le projet n’est pas encore déclaré entièrement conforme.`;
+  }
   const modules = plan.desiredState?.modules?.enabled || [];
-  const remoteExpected = modules.includes("github") && plan.desiredState?.github?.manageRuleset;
+  const remoteExpected = modules.includes("github") && (
+    plan.desiredState?.github?.manageRuleset || plan.desiredState?.github?.deleteBranchOnMerge
+  );
   if (remoteExpected && !snapshot.provider?.github?.checked) {
     return "La configuration locale est conforme. L’état GitHub n’a pas été vérifié ; relancez avec --remote si ce contrôle est nécessaire.";
   }

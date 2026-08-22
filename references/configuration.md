@@ -34,9 +34,11 @@ reports the errors and preserves the original bytes.
   "github": {
     "createRepository": false,
     "owner": "",
-    "reviewers": 1,
-    "adminBypass": "pull_request",
-    "manageRuleset": true
+    "reviewers": 0,
+    "adminBypass": "none",
+    "manageRuleset": true,
+    "requiredStatusChecks": ["branch-policy", "quality"],
+    "deleteBranchOnMerge": true
   },
   "quality": {
     "verifiedCommands": ["npm test"]
@@ -50,11 +52,27 @@ reports the errors and preserves the original bytes.
 }
 ```
 
-`github.adminBypass` accepte `pull_request` ou `none`. La valeur standard
-`pull_request` évite l'impasse des dépôts personnels tout en exigeant une PR et
-une trace d'audit ; elle n'autorise jamais un push direct vers une branche
-protégée. Le profil `hardened` utilise `none` lorsqu'il crée une nouvelle
-configuration.
+`github.requiredStatusChecks` contient les noms exacts des jobs GitHub qui
+doivent réussir avant une fusion. Les nouvelles configurations standard
+requièrent `branch-policy` et ajoutent `quality` lorsqu’une CI fondée sur des
+commandes prouvées est générée.
+
+`github.adminBypass` accepte `pull_request` ou `none`. La valeur standard est
+`none` : une PR et les contrôles requis restent obligatoires, avec zéro revue
+sur un dépôt personnel. Le profil `hardened` utilise une revue et aucun bypass.
+`pull_request` est un choix explicite qui conserve une trace de PR mais peut
+contourner les règles du ruleset pour l’administrateur concerné.
+
+`github.deleteBranchOnMerge` active la suppression automatique par GitHub de la
+branche source après fusion d’une PR. La commande `cleanup` traite en complément
+les branches historiques : elle ne propose une suppression distante que si une
+PR fusionnée correspond exactement à la pointe distante actuelle.
+
+`github.manageRuleset: false` est un mode limité explicite pour un dépôt où la
+protection distante n’est pas disponible ou n’est pas souhaitée. Sentinel
+continue de configurer et vérifier Git, la CI, les branches distantes et le
+nettoyage après fusion, mais indique que la CI n’est pas une barrière de fusion.
+Le raccourci CLI est `--github-ruleset off`; `required` réactive l’exigence.
 
 ## Profiles
 
@@ -76,7 +94,7 @@ Before a command can be copied into generated CI, run the two-step
 soon as the commit, branch or worktree changes.
 
 The standard profile includes `git-policy`. Its local hooks remain bypassable
-early feedback; CI and verified remote rules carry shared enforcement.
+early feedback; required CI and verified remote rules carry shared enforcement.
 
 ## Project decisions
 

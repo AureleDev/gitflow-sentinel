@@ -29,9 +29,14 @@
   "github": {
     "createRepository": false,
     "owner": "",
-    "reviewers": 1,
-    "adminBypass": "pull_request",
-    "manageRuleset": true
+    "reviewers": 0,
+    "adminBypass": "none",
+    "manageRuleset": true,
+    "requiredStatusChecks": [
+      "branch-policy",
+      "quality-gate"
+    ],
+    "deleteBranchOnMerge": true
   },
   "quality": {
     "verifiedCommands": [

@@ -86,3 +86,15 @@ initial a été poussé sur `main`, puis `dev` a été créée depuis ce même c
 poussée et définie comme branche GitHub par défaut. Les protections distantes
 et la CI doivent encore être vérifiées séparément ; elles ne sont pas prouvées
 par la seule création des branches.
+
+## État de traitement au 2026-08-22
+
+- Corrigé : Git Flow explicite, création locale de `dev`, questions GitHub,
+  enchaînement des cycles de synchronisation, explication de la preuve qualité,
+  stabilité courte et confirmation réduite d’un plan de même surface.
+- Corrigé : la dette d’espaces préexistante est comptée séparément et n’est pas
+  réécrite ; `verify --remote` distingue branches, branche par défaut, ruleset,
+  contrôles CI déclarés et jobs locaux correspondants.
+- Limite conservée : un dossier sans premier commit nécessite encore un
+  checkpoint initial explicite avant que `dev` puisse exister. Sentinel ne crée
+  pas un commit source implicite.

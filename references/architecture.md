@@ -93,9 +93,10 @@ instead of reusing a path-only hash.
 GitHub is the only V1 provider. Its mutations are R3. The adapter uses a
 dedicated `gitflow-sentinel` ruleset, preserves all unrelated repository
 settings, reads back the saved result and returns a failure on any refused
-operation. The standard ruleset can grant repository administrators a
-pull-request-only bypass so a sole maintainer can merge an approved, green PR
-without enabling direct protected-branch pushes.
+operation. The standard ruleset requires a PR and declared status checks with
+no administrator bypass; it uses zero approving reviews so a sole maintainer
+can merge a green PR without weakening direct protected-branch enforcement.
+Hardened configurations add an independent approving review.
 
 No source push is part of repository creation. GitLab and MCP can be added
 behind the same contracts after the CLI JSON formats stabilize.

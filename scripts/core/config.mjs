@@ -38,9 +38,10 @@ export const DEFAULT_DESIRED_STATE = {
   github: {
     createRepository: false,
     owner: "",
-    reviewers: 1,
-    adminBypass: "pull_request",
+    reviewers: 0,
+    adminBypass: "none",
     manageRuleset: true,
+    requiredStatusChecks: [],
   },
   quality: {
     verifiedCommands: [],
@@ -94,7 +95,7 @@ export function validateDesiredState(value) {
   addUnknownKeyErrors(errors, "project", value.project, new Set(["name", "visibility", "description", "license"]));
   addUnknownKeyErrors(errors, "vcs", value.vcs, new Set(["provider", "strategy", "stableBranch", "integrationBranch", "legacyBranch", "protectedBranches"]));
   addUnknownKeyErrors(errors, "agents", value.agents, new Set(["enabled"]));
-  addUnknownKeyErrors(errors, "github", value.github, new Set(["createRepository", "owner", "reviewers", "adminBypass", "manageRuleset"]));
+  addUnknownKeyErrors(errors, "github", value.github, new Set(["createRepository", "owner", "reviewers", "adminBypass", "manageRuleset", "requiredStatusChecks"]));
   addUnknownKeyErrors(errors, "quality", value.quality, new Set(["verifiedCommands"]));
   addUnknownKeyErrors(errors, "modules", value.modules, new Set(["enabled"]));
   if (value.kind !== CONFIG_KIND) add("kind", `must equal ${CONFIG_KIND}`);
@@ -133,6 +134,13 @@ export function validateDesiredState(value) {
   }
   if (!["none", "pull_request"].includes(value.github?.adminBypass)) {
     add("github.adminBypass", "must be none or pull_request");
+  }
+  strings("github.requiredStatusChecks", value.github?.requiredStatusChecks, true);
+  if (new Set(value.github?.requiredStatusChecks || []).size !== (value.github?.requiredStatusChecks || []).length) {
+    add("github.requiredStatusChecks", "must contain unique check names");
+  }
+  if (value.github?.requiredStatusChecks?.some((context) => /[\r\n\0]/.test(context))) {
+    add("github.requiredStatusChecks", "check names must each be a single line");
   }
   strings("quality.verifiedCommands", value.quality?.verifiedCommands, true);
   if (value.quality?.verifiedCommands?.some((command) => /[\r\n\0]/.test(command))) {
@@ -181,6 +189,9 @@ export function desiredFromSnapshot(snapshot, {
   const integrationBranch = selectedStrategy === "git-flow"
     ? "dev"
     : stableBranch;
+  const selectedModules = profile === "custom" ? modules : PROFILE_MODULES[profile];
+  const requiredStatusChecks = selectedModules.includes("git-policy") ? ["branch-policy"] : [];
+  if (selectedModules.includes("ci") && verifiedCommands.length) requiredStatusChecks.push("quality");
   const value = merge(DEFAULT_DESIRED_STATE, {
     profile,
     project: {
@@ -202,12 +213,14 @@ export function desiredFromSnapshot(snapshot, {
     github: {
       createRepository: createGitHub,
       owner: githubOwner,
-      adminBypass: profile === "hardened" ? "none" : "pull_request",
+      reviewers: profile === "hardened" ? 1 : 0,
+      adminBypass: "none",
+      requiredStatusChecks,
       ...(reviewers === undefined ? {} : { reviewers }),
     },
     quality: { verifiedCommands },
   });
-  value.modules.enabled = profile === "custom" ? modules : modulesFor(value);
+  value.modules.enabled = selectedModules;
   return value;
 }
 
@@ -288,6 +301,9 @@ export function loadDesiredState(root, snapshot, options = {}) {
   if (provided.githubOwner) config.github.owner = options.githubOwner;
   if (provided.reviewers) config.github.reviewers = options.reviewers;
   if (config.profile !== "custom") config.modules.enabled = copy(PROFILE_MODULES[config.profile]);
+  if (!Object.hasOwn(parsed.github || {}, "requiredStatusChecks")) {
+    config.github.requiredStatusChecks = config.modules.enabled.includes("git-policy") ? ["branch-policy"] : [];
+  }
   config = assertDesiredState(config);
   const source = serializeDesiredState(config) === readFileSync(file, "utf8") ? "file" : "file-migration";
   return { config, source, legacy: null };

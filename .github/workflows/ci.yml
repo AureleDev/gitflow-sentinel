@@ -25,3 +25,12 @@ jobs:
       - run: npm run verify
       - run: npm run validate:evals
       - run: npm run validate:package
+
+  quality-gate:
+    if: ${{ always() }}
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm the full matrix passed
+        shell: bash
+        run: test '${{ needs.verify.result }}' = 'success'

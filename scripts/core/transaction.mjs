@@ -391,6 +391,7 @@ function applyGitHubRuleset(transaction, action) {
       "--project-root", transaction.plan.root,
       "--reviewers", String(action.reviewers),
       "--admin-bypass", action.adminBypass ?? "none",
+      ...(action.requiredStatusChecks || []).flatMap((context) => ["--required-status-check", context]),
       "--apply",
     ],
     transaction.plan.root,
@@ -579,7 +580,13 @@ function reconcileInFlight(transaction, journalFile, r3Resolutions = new Map()) 
       } else {
         const available = new Set(current.remoteBranches);
         const branches = transaction.plan.desiredState.vcs.protectedBranches.filter((branch) => available.has(branch));
-        if (!rulesetMatches(current.ruleset, branches, action.reviewers, action.adminBypass ?? "none")) {
+        if (!rulesetMatches(
+          current.ruleset,
+          branches,
+          action.reviewers,
+          action.adminBypass ?? "none",
+          action.requiredStatusChecks || [],
+        )) {
           throw new Error(`Cannot accept ${action.id}: the expected GitHub ruleset was not verified.`);
         }
       }

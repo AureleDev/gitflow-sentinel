@@ -165,7 +165,7 @@ permissions:
   contents: read
 
 jobs:
-  verify:
+  quality:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -405,7 +405,13 @@ function addGuardrailRuntime(root, actions, recommendations, snapshot, config) {
 
 function githubRulesetMatches(snapshot, config, expectedBranches = config.vcs.protectedBranches) {
   const current = snapshot.provider.github.ruleset;
-  return rulesetMatches(current, expectedBranches, config.github.reviewers, config.github.adminBypass);
+  return rulesetMatches(
+    current,
+    expectedBranches,
+    config.github.reviewers,
+    config.github.adminBypass,
+    config.github.requiredStatusChecks,
+  );
 }
 
 export function buildPlan(root, snapshot, config, { source = "generated", legacy = null } = {}) {
@@ -415,6 +421,14 @@ export function buildPlan(root, snapshot, config, { source = "generated", legacy
   const qualityEvidence = validQualityEvidence(root, snapshot, config.quality.verifiedCommands);
   const attestedCommands = config.quality.verifiedCommands.filter((command) => qualityEvidence[command]);
   const unattestedCommands = config.quality.verifiedCommands.filter((command) => !qualityEvidence[command]);
+
+  if (snapshot.git.whitespaceDebt?.findings) {
+    recommendations.push({
+      module: "quality",
+      severity: "info",
+      message: `${snapshot.git.whitespaceDebt.findings} pre-existing whitespace finding(s) are reported as quality debt; Sentinel will not rewrite them silently.`,
+    });
+  }
 
   if (modules.has("git") && !snapshot.git.isRepo) {
     actions.push({
@@ -654,11 +668,18 @@ Use the \`configure-project\` skill for repository-foundation changes.`, "Add a 
         });
       }
     }
+    const allProtectedBranchesReachable = config.vcs.protectedBranches.every((branch) => plannedRemoteBranches.has(branch));
     if (config.github.manageRuleset && snapshot.provider.github.connected && !snapshot.provider.github.ruleset.readable) {
       recommendations.push({
         module: "github",
         severity: "error",
         message: "GitHub rulesets cannot be read with the current repository capabilities. No ruleset mutation is planned because Sentinel cannot preserve or verify existing remote policy.",
+      });
+    } else if (config.github.manageRuleset && snapshot.provider.github.connected && !allProtectedBranchesReachable) {
+      recommendations.push({
+        module: "github",
+        severity: "decision",
+        message: "Ruleset creation is deferred until every configured protected branch exists locally and is planned or present on GitHub.",
       });
     } else if (
       config.github.manageRuleset &&
@@ -670,9 +691,10 @@ Use the \`configure-project\` skill for repository-foundation changes.`, "Add a 
         module: "github",
         type: "github-ruleset",
         risk: "R3",
-        description: "Create or update the dedicated GitHub ruleset, preserving unrelated settings and limiting the admin bypass to pull requests.",
+        description: "Create or update the dedicated GitHub ruleset, preserving unrelated settings and enforcing the configured pull-request and CI policy.",
         reviewers: config.github.reviewers,
         adminBypass: config.github.adminBypass,
+        requiredStatusChecks: config.github.requiredStatusChecks,
         precondition: {
           slug: snapshot.provider.github.slug,
           visibility: snapshot.provider.github.visibility,

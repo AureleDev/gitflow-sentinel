@@ -34,6 +34,7 @@ function parseJsonResult(result, fallback) {
 export function normalizeRuleset(value) {
   if (!value) return { readable: true, present: false };
   const pullRequest = (value.rules || []).find((rule) => rule.type === "pull_request");
+  const statusChecks = (value.rules || []).find((rule) => rule.type === "required_status_checks");
   const bypassActors = (value.bypass_actors || []).map((actor) => ({
     actorId: actor.actor_id,
     actorType: actor.actor_type,
@@ -55,6 +56,10 @@ export function normalizeRuleset(value) {
     include: value.conditions?.ref_name?.include || [],
     ruleTypes: (value.rules || []).map((rule) => rule.type).sort(),
     reviewers: pullRequest?.parameters?.required_approving_review_count ?? null,
+    requiredStatusChecks: (statusChecks?.parameters?.required_status_checks || [])
+      .map((check) => check.context)
+      .filter(Boolean)
+      .sort(),
     bypassActors,
     fingerprint: createHash("sha256").update(JSON.stringify(fingerprintSource)).digest("hex"),
   };
@@ -74,10 +79,29 @@ function preservedBypassActors(currentRuleset, adminBypass) {
   return managed ? [...actors, managed] : actors;
 }
 
-export function buildRulesetPayload(branches, reviewers, { adminBypass = "none", currentRuleset = null } = {}) {
+export function buildRulesetPayload(branches, reviewers, {
+  adminBypass = "none",
+  currentRuleset = null,
+  requiredStatusChecks = [],
+} = {}) {
   const currentRules = Array.isArray(currentRuleset?.rules) ? currentRuleset.rules : [];
   const currentPullRequest = currentRules.find((rule) => rule.type === "pull_request");
-  const unmanagedRules = currentRules.filter((rule) => !["deletion", "non_fast_forward", "pull_request"].includes(rule.type));
+  const unmanagedRules = currentRules.filter((rule) => ![
+    "deletion",
+    "non_fast_forward",
+    "pull_request",
+    "required_status_checks",
+  ].includes(rule.type));
+  const managedStatusChecks = requiredStatusChecks.length
+    ? [{
+      type: "required_status_checks",
+      parameters: {
+        do_not_enforce_on_create: true,
+        required_status_checks: [...new Set(requiredStatusChecks)].sort().map((context) => ({ context })),
+        strict_required_status_checks_policy: true,
+      },
+    }]
+    : [];
   return {
     name: RULESET_NAME,
     target: "branch",
@@ -102,17 +126,21 @@ export function buildRulesetPayload(branches, reviewers, { adminBypass = "none",
           required_review_thread_resolution: true,
         },
       },
+      ...managedStatusChecks,
       ...unmanagedRules,
     ],
     bypass_actors: preservedBypassActors(currentRuleset, adminBypass),
   };
 }
 
-export function rulesetMatches(current, branches, reviewers, adminBypass = "none") {
+export function rulesetMatches(current, branches, reviewers, adminBypass = "none", requiredStatusChecks = []) {
   if (!current?.readable || !current.present || current.enforcement !== "active") return false;
   const types = new Set(current.ruleTypes || []);
   if (!["deletion", "non_fast_forward", "pull_request"].every((type) => types.has(type))) return false;
   if (current.reviewers !== reviewers) return false;
+  const actualChecks = [...new Set(current.requiredStatusChecks || [])].sort();
+  const expectedChecks = [...new Set(requiredStatusChecks)].sort();
+  if (JSON.stringify(actualChecks) !== JSON.stringify(expectedChecks)) return false;
   const adminActor = (current.bypassActors || []).find((actor) =>
     actor.actorType === "RepositoryRole" && actor.actorId === ADMIN_REPOSITORY_ROLE_ID);
   if (adminBypass === "pull_request" && adminActor?.bypassMode !== "pull_request") return false;
@@ -215,11 +243,11 @@ export const githubProviderAdapter = {
   id: "github",
   inspect: inspectGitHubProvider,
   buildRulesetPayload,
-  diffRuleset(current, branches, reviewers, adminBypass) {
-    return rulesetMatches(current, branches, reviewers, adminBypass) ? [] : [{ type: "github-ruleset" }];
+  diffRuleset(current, branches, reviewers, adminBypass, requiredStatusChecks = []) {
+    return rulesetMatches(current, branches, reviewers, adminBypass, requiredStatusChecks) ? [] : [{ type: "github-ruleset" }];
   },
   applyRuleset,
-  verifyRuleset(value, branches, reviewers, adminBypass) {
-    return rulesetMatches(normalizeRuleset(value), branches, reviewers, adminBypass);
+  verifyRuleset(value, branches, reviewers, adminBypass, requiredStatusChecks = []) {
+    return rulesetMatches(normalizeRuleset(value), branches, reviewers, adminBypass, requiredStatusChecks);
   },
 };

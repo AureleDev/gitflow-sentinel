@@ -5,10 +5,17 @@ import { stdin as input, stdout as output } from "node:process";
 import path from "node:path";
 import { parseProjectArgs, createPlanFor } from "./core/command-helpers.mjs";
 import { renderSetupCompletion, renderSetupSummary } from "./core/human-output.mjs";
-import { collectSetupApprovals } from "./core/setup-flow.mjs";
 import { renderPlan } from "./core/planner.mjs";
 import { applyPlan } from "./core/transaction.mjs";
 import { compactPlan, compactSnapshot } from "./core/public-output.mjs";
+import { inspectProject } from "./core/inspect-project.mjs";
+import {
+  collectSetupApprovals,
+  collectInitialSetupDecisions,
+  refreshSetupApprovals,
+  sameActionSurface,
+  waitForStablePlan,
+} from "./core/setup-flow.mjs";
 
 async function main() {
   const args = parseProjectArgs(process.argv.slice(2), { setup: true });
@@ -24,6 +31,24 @@ async function main() {
     const answer = (await reader.question(`${message} ${defaultYes ? "[O/n]" : "[o/N]"} `)).trim().toLowerCase();
     if (!answer) return defaultYes;
     return ["o", "oui", "y", "yes"].includes(answer);
+  };
+  const askText = async ({ message, defaultValue = "" }) => {
+    reader ||= createInterface({ input, output });
+    while (true) {
+      const answer = (await reader.question(`${message}${defaultValue ? ` [${defaultValue}]` : ""} : `)).trim();
+      if (answer) return answer;
+      if (defaultValue) return defaultValue;
+      console.log("Une valeur est nécessaire pour continuer.");
+    }
+  };
+  const askChoice = async ({ message, choices, defaultValue }) => {
+    reader ||= createInterface({ input, output });
+    while (true) {
+      const answer = (await reader.question(`${message} [${choices.join("/")}] (${defaultValue}) : `)).trim().toLowerCase();
+      const value = answer || defaultValue;
+      if (choices.includes(value)) return value;
+      console.log(`Choisissez une valeur parmi : ${choices.join(", ")}.`);
+    }
   };
   try {
     let selectedProfile = args.profile;
@@ -41,12 +66,41 @@ async function main() {
       strategyWasSelected = true;
     }
 
-    const planOptions = {
+    let planOptions = {
       ...args,
       strategy: selectedStrategy,
       provided: { ...args.provided, strategy: strategyWasSelected },
     };
-    const { snapshot, plan } = createPlanFor(args.projectRoot, selectedProfile, selectedModules, planOptions);
+    const preflight = inspectProject(args.projectRoot);
+    if (interactive && !args.json && !args.planOnly && !hasDesiredState) {
+      planOptions = await collectInitialSetupDecisions({
+        profile: selectedProfile,
+        modules: selectedModules,
+        snapshot: preflight,
+        options: planOptions,
+        ask,
+        askText,
+        askChoice,
+      });
+    }
+    if (interactive && !args.offline) planOptions.remote = true;
+
+    const create = () => createPlanFor(args.projectRoot, selectedProfile, selectedModules, planOptions);
+    let stability = null;
+    if (interactive && preflight.git.dirty) {
+      const localCreate = () => createPlanFor(
+        args.projectRoot,
+        selectedProfile,
+        selectedModules,
+        { ...planOptions, remote: false },
+      );
+      stability = (await waitForStablePlan(localCreate)).stability;
+    }
+    let current = { ...create(), ...(stability ? { stability } : {}) };
+    if (current.stability?.stable === false) {
+      console.log("Le dossier semble encore actif après la fenêtre de stabilité. Le plan reste protégé et sera revérifié juste avant toute application.");
+    }
+    let { snapshot, plan } = current;
     if (args.json) {
       console.log(JSON.stringify({
         snapshot: args.compact ? compactSnapshot(snapshot) : snapshot,
@@ -55,34 +109,60 @@ async function main() {
       }, null, 2));
       return;
     }
-
-    console.log(renderSetupSummary(snapshot, plan));
-    if (args.verbose) console.log(`\n${renderPlan(plan)}`);
-    if (!plan.actions.length) {
-      console.log(`\n${renderSetupCompletion(snapshot, plan)}`);
-      return;
-    }
     if (args.planOnly || !interactive) {
+      console.log(renderSetupSummary(snapshot, plan));
+      if (args.verbose) console.log(`\n${renderPlan(plan)}`);
+      if (!plan.actions.length) {
+        console.log(`\n${renderSetupCompletion(snapshot, plan)}`);
+        return;
+      }
       console.log("\nAucun changement appliqué. Relancez cette commande dans un terminal interactif pour approuver le plan.");
       return;
     }
 
-    const approvals = await collectSetupApprovals(plan, ask);
-    if (!approvals) {
-      console.log("\nConfiguration annulée. Aucun changement appliqué.");
-      return;
+    for (let cycle = 0; cycle < 6; cycle += 1) {
+      ({ snapshot, plan } = current);
+      console.log(`${cycle ? "\nÉtat actualisé :\n" : ""}${renderSetupSummary(snapshot, plan)}`);
+      if (args.verbose) console.log(`\n${renderPlan(plan)}`);
+      if (!plan.actions.length) {
+        console.log(`\n${renderSetupCompletion(snapshot, plan)}`);
+        return;
+      }
+
+      const approvals = await collectSetupApprovals(plan, ask);
+      if (!approvals) {
+        console.log("\nConfiguration annulée. Aucun changement appliqué.");
+        return;
+      }
+
+      let appliedPlan = plan;
+      let appliedApprovals = approvals;
+      let transaction;
+      try {
+        transaction = applyPlan(appliedPlan, appliedApprovals);
+      } catch (error) {
+        if (!/stale|périm/i.test(error.message)) throw error;
+        const refreshed = create();
+        if (!sameActionSurface(plan, refreshed.plan)) {
+          console.log("\nLe projet a changé et la surface d’actions n’est plus identique. Le nouveau plan va être présenté intégralement.");
+          current = refreshed;
+          continue;
+        }
+        console.log(`\nLe projet a changé, mais les actions restent identiques. Nouveau hash : ${refreshed.plan.hash}`);
+        if (!await ask({ kind: "refreshed-plan", message: "Confirmer uniquement ce nouveau plan exact ?" })) {
+          console.log("\nConfiguration annulée. Aucun nouveau changement appliqué.");
+          return;
+        }
+        appliedPlan = refreshed.plan;
+        appliedApprovals = refreshSetupApprovals(plan, refreshed.plan, approvals);
+        transaction = applyPlan(appliedPlan, appliedApprovals);
+      }
+
+      console.log(`\nCycle terminé : ${transaction.completed.length} action(s) appliquée(s).`);
+      console.log(`Restauration locale disponible : gitflow-sentinel rollback ${transaction.id}`);
+      current = create();
     }
-    const transaction = applyPlan(plan, approvals);
-    const verified = createPlanFor(args.projectRoot, selectedProfile, selectedModules, planOptions).plan;
-    const pendingLocal = verified.actions.filter((action) => action.risk !== "R3");
-    console.log(`\nConfiguration terminée : ${transaction.completed.length} action(s) appliquée(s).`);
-    console.log(`Restauration disponible : gitflow-sentinel rollback ${transaction.id}`);
-    if (pendingLocal.length) {
-      console.error(`Vérification locale incomplète : ${pendingLocal.length} action(s) restent à examiner.`);
-      process.exitCode = 1;
-    } else {
-      console.log("Vérification locale réussie.");
-    }
+    throw new Error("Setup did not converge after six inspected and approved cycles.");
   } finally {
     reader?.close();
   }

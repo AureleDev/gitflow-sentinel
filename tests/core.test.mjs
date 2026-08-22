@@ -293,6 +293,36 @@ test("GitHub ruleset diff owns only its dedicated policy", () => {
   assert.equal(rulesetMatches(normalized, ["main", "dev"], 1), false);
 });
 
+test("GitHub ruleset keeps unmanaged policy while limiting admin bypass to pull requests", () => {
+  const current = buildRulesetPayload(["main", "dev"], 1);
+  current.rules.find((rule) => rule.type === "pull_request").parameters.allowed_merge_methods = ["merge", "squash"];
+  current.rules.push({ type: "required_signatures" });
+  current.bypass_actors = [
+    { actor_id: 91, actor_type: "Team", bypass_mode: "always" },
+    { actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always" },
+  ];
+
+  const payload = buildRulesetPayload(["main", "dev"], 1, {
+    adminBypass: "pull_request",
+    currentRuleset: current,
+  });
+  const pullRequest = payload.rules.find((rule) => rule.type === "pull_request");
+  assert.deepEqual(pullRequest.parameters.allowed_merge_methods, ["merge", "squash"]);
+  assert.ok(payload.rules.some((rule) => rule.type === "required_signatures"));
+  assert.ok(payload.bypass_actors.some((actor) =>
+    actor.actor_type === "Team" && actor.actor_id === 91 && actor.bypass_mode === "always"));
+  assert.ok(payload.bypass_actors.some((actor) =>
+    actor.actor_type === "RepositoryRole" && actor.actor_id === 5 && actor.bypass_mode === "pull_request"));
+
+  const normalized = normalizeRuleset({ id: 42, ...payload });
+  assert.equal(rulesetMatches(normalized, ["main", "dev"], 1, "pull_request"), true);
+  assert.equal(rulesetMatches(normalized, ["main", "dev"], 1, "none"), false);
+
+  const drifted = structuredClone(payload);
+  drifted.rules.find((rule) => rule.type === "pull_request").parameters.allowed_merge_methods = ["rebase"];
+  assert.notEqual(normalizeRuleset(payload).fingerprint, normalizeRuleset(drifted).fingerprint);
+});
+
 test("GitHub inspection supports SSH remotes and a bounded slow-network timeout", () => {
   assert.equal(githubRepoSlug("git@github.com:AureleDev/gitflow-sentinel.git"), "AureleDev/gitflow-sentinel");
   assert.equal(githubRepoSlug("ssh://git@github.com/AureleDev/gitflow-sentinel.git"), "AureleDev/gitflow-sentinel");
@@ -498,6 +528,8 @@ test("standard and hardened both manage the local Git policy runtime", (t) => {
   const hardened = makePlan(root, "hardened").plan;
   assert.equal(standard.actions.some((action) => action.module === "git-policy"), true);
   assert.equal(hardened.actions.some((action) => action.module === "git-policy"), true);
+  assert.equal(standard.desiredState.github.adminBypass, "pull_request");
+  assert.equal(hardened.desiredState.github.adminBypass, "none");
 });
 
 test("guided setup derives exact R2 and R3 approvals from the reviewed plan", async () => {

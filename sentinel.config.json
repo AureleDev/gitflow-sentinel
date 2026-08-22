@@ -30,6 +30,7 @@
     "createRepository": false,
     "owner": "",
     "reviewers": 1,
+    "adminBypass": "pull_request",
     "manageRuleset": true
   },
   "quality": {

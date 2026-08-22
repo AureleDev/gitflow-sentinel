@@ -39,6 +39,7 @@ export const DEFAULT_DESIRED_STATE = {
     createRepository: false,
     owner: "",
     reviewers: 1,
+    adminBypass: "pull_request",
     manageRuleset: true,
   },
   quality: {
@@ -93,7 +94,7 @@ export function validateDesiredState(value) {
   addUnknownKeyErrors(errors, "project", value.project, new Set(["name", "visibility", "description", "license"]));
   addUnknownKeyErrors(errors, "vcs", value.vcs, new Set(["provider", "strategy", "stableBranch", "integrationBranch", "legacyBranch", "protectedBranches"]));
   addUnknownKeyErrors(errors, "agents", value.agents, new Set(["enabled"]));
-  addUnknownKeyErrors(errors, "github", value.github, new Set(["createRepository", "owner", "reviewers", "manageRuleset"]));
+  addUnknownKeyErrors(errors, "github", value.github, new Set(["createRepository", "owner", "reviewers", "adminBypass", "manageRuleset"]));
   addUnknownKeyErrors(errors, "quality", value.quality, new Set(["verifiedCommands"]));
   addUnknownKeyErrors(errors, "modules", value.modules, new Set(["enabled"]));
   if (value.kind !== CONFIG_KIND) add("kind", `must equal ${CONFIG_KIND}`);
@@ -129,6 +130,9 @@ export function validateDesiredState(value) {
   str("github.owner", value.github?.owner, true);
   if (!Number.isInteger(value.github?.reviewers) || value.github.reviewers < 0 || value.github.reviewers > 10) {
     add("github.reviewers", "must be an integer between 0 and 10");
+  }
+  if (!["none", "pull_request"].includes(value.github?.adminBypass)) {
+    add("github.adminBypass", "must be none or pull_request");
   }
   strings("quality.verifiedCommands", value.quality?.verifiedCommands, true);
   if (value.quality?.verifiedCommands?.some((command) => /[\r\n\0]/.test(command))) {
@@ -198,6 +202,7 @@ export function desiredFromSnapshot(snapshot, {
     github: {
       createRepository: createGitHub,
       owner: githubOwner,
+      adminBypass: profile === "hardened" ? "none" : "pull_request",
       ...(reviewers === undefined ? {} : { reviewers }),
     },
     quality: { verifiedCommands },

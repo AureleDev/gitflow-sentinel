@@ -134,6 +134,13 @@ Les garde-fous appliquent notamment ces règles :
 Les hooks locaux restent une défense en profondeur contournable. La CI requise
 et les rulesets GitHub vérifiés constituent l’autorité partagée.
 
+Sur un dépôt personnel, une revue obligatoire créerait une impasse : GitHub
+interdit au propriétaire d’approuver sa propre PR. Le profil standard conserve
+donc la PR et sa trace d’audit, mais autorise les administrateurs à contourner
+les règles **uniquement depuis une PR**. Le push direct sur `main` ou `dev`
+reste interdit ; ce comportement peut être désactivé avec
+`github.adminBypass: "none"`.
+
 ## Comment Sentinel applique une configuration
 
 ```mermaid

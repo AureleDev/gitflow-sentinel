@@ -12,7 +12,7 @@ function verifyRuleset(snapshot, config) {
   const remoteBranches = new Set(snapshot.provider.github.remoteBranches);
   const missing = config.vcs.protectedBranches.filter((branch) => !remoteBranches.has(branch));
   if (missing.length) return { status: "fail", detail: `Required remote branch(es) are missing: ${missing.join(", ")}.` };
-  return rulesetMatches(ruleset, config.vcs.protectedBranches, config.github.reviewers)
+  return rulesetMatches(ruleset, config.vcs.protectedBranches, config.github.reviewers, config.github.adminBypass)
     ? { status: "pass", detail: `ruleset ${ruleset.id}` }
     : { status: "fail", detail: "GitHub ruleset differs in branches, enforcement, rules, or reviewer count." };
 }

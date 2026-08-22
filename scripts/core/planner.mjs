@@ -405,7 +405,7 @@ function addGuardrailRuntime(root, actions, recommendations, snapshot, config) {
 
 function githubRulesetMatches(snapshot, config, expectedBranches = config.vcs.protectedBranches) {
   const current = snapshot.provider.github.ruleset;
-  return rulesetMatches(current, expectedBranches, config.github.reviewers);
+  return rulesetMatches(current, expectedBranches, config.github.reviewers, config.github.adminBypass);
 }
 
 export function buildPlan(root, snapshot, config, { source = "generated", legacy = null } = {}) {
@@ -670,8 +670,9 @@ Use the \`configure-project\` skill for repository-foundation changes.`, "Add a 
         module: "github",
         type: "github-ruleset",
         risk: "R3",
-        description: "Create or update the dedicated GitHub ruleset without replacing unrelated settings.",
+        description: "Create or update the dedicated GitHub ruleset, preserving unrelated settings and limiting the admin bypass to pull requests.",
         reviewers: config.github.reviewers,
+        adminBypass: config.github.adminBypass,
         precondition: {
           slug: snapshot.provider.github.slug,
           visibility: snapshot.provider.github.visibility,

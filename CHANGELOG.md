@@ -10,6 +10,17 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- Branch hygiene inspection and the read-only-by-default `cleanup` command now
+  find fully merged short-lived branches locally and remotely, require R2/R3
+  approvals, verify exact remote PR tips, and preserve active, protected,
+  changed, worktree and unmerged branches.
+- GitHub repositories can enable automatic deletion of merged PR head branches
+  through a separately approved and verified R3 action.
+- `plan`, `status`, `doctor`, `verify`, and the portable agent contract now keep
+  reporting merged branch leftovers instead of letting them accumulate.
+- GitHub capability reporting distinguishes supported rulesets from unavailable
+  private-repository protection and provides an explicit `--github-ruleset off`
+  limited mode without presenting CI as a merge gate.
 - Git Flow is now the standard project model: `main` is stable, `dev` is the
   protected integration branch, and an explicit trunk choice remains available.
 - Transactional `git-branch` actions create a missing local `dev` branch and

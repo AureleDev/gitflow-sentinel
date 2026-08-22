@@ -5,6 +5,7 @@ import { isFailure, nextValue, resolveProjectRoot, run, SKILL_ROOT } from "./lib
 import { loadDesiredState, modulesFor } from "./core/config.mjs";
 import { inspectProject } from "./core/inspect-project.mjs";
 import { listTransactions } from "./core/transaction.mjs";
+import { inspectLocalBranchHygiene, inspectRemoteBranchHygiene } from "./core/branch-hygiene.mjs";
 
 function parseArgs(argv) {
   const args = { projectRoot: ".", json: false, remote: false, offline: false };
@@ -76,7 +77,13 @@ try {
           snapshot.provider.github.ruleset.readable ? "pass" : "error",
           snapshot.provider.github.ruleset.readable
             ? "GitHub ruleset state is readable."
-            : "GitHub ruleset state is not readable; Sentinel will not plan a ruleset mutation.",
+            : `GitHub ruleset state is not readable; Sentinel will not plan a ruleset mutation. ${snapshot.provider.github.remotePolicy?.reason || ""}`,
+        );
+      } else if (!loaded.config.github.manageRuleset && modulesFor(loaded.config).includes("github")) {
+        add(
+          "github-ruleset-mode",
+          "warning",
+          "Remote merge enforcement is explicitly disabled; CI remains evidence, not a merge gate.",
         );
       }
     } catch (error) {
@@ -84,6 +91,28 @@ try {
     }
 
     if (desired && snapshot.git.isRepo) {
+      const branchHygiene = inspectLocalBranchHygiene(args.projectRoot, desired);
+      const deadLocalBranches = branchHygiene.merged.filter((item) => item.deletable);
+      add(
+        "merged-local-branches",
+        deadLocalBranches.length ? "warning" : "pass",
+        deadLocalBranches.length
+          ? `${deadLocalBranches.length} fully merged short-lived branch(es) remain; preview gitflow-sentinel cleanup.`
+          : "No merged short-lived local branch remains.",
+      );
+      if (snapshot.provider.github.checked) {
+        const remoteHygiene = inspectRemoteBranchHygiene(args.projectRoot, desired, snapshot.provider.github, branchHygiene);
+        const deadRemoteBranches = remoteHygiene.merged.filter((item) => item.deletable);
+        add(
+          "merged-remote-branches",
+          !remoteHygiene.checked || deadRemoteBranches.length ? "warning" : "pass",
+          !remoteHygiene.checked
+            ? "Remote branch hygiene could not be checked; verify GitHub authentication and the origin remote."
+            : deadRemoteBranches.length
+            ? `${deadRemoteBranches.length} fully merged remote branch(es) remain; preview gitflow-sentinel cleanup --remote.`
+            : "No merged short-lived remote branch remains.",
+        );
+      }
       const missingBranches = desired.vcs.protectedBranches.filter((branch) => !snapshot.git.branches.includes(branch));
       add(
         "protected-branches-local",

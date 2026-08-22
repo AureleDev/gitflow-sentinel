@@ -20,7 +20,7 @@ import {
 async function main() {
   const args = parseProjectArgs(process.argv.slice(2), { setup: true });
   if (args.help) {
-    console.log("Usage: gitflow-sentinel setup [path] [--profile minimal|standard|hardened|custom] [--strategy git-flow|trunk|detect] [--agents codex,claude,opencode] [--remote|--offline] [--plan-only] [--verbose] [--json [--compact]]");
+    console.log("Usage: gitflow-sentinel setup [path] [--profile minimal|standard|hardened|custom] [--strategy git-flow|trunk|detect] [--agents codex,claude,opencode] [--github-ruleset required|off] [--remote|--offline] [--plan-only] [--verbose] [--json [--compact]]");
     return;
   }
 
@@ -97,6 +97,27 @@ async function main() {
       stability = (await waitForStablePlan(localCreate)).stability;
     }
     let current = { ...create(), ...(stability ? { stability } : {}) };
+    if (
+      interactive &&
+      !args.planOnly &&
+      !planOptions.provided.githubRuleset &&
+      current.loaded.config.github.manageRuleset &&
+      current.snapshot.provider.github.remotePolicy?.capability === "unavailable"
+    ) {
+      const limitedMode = await ask({
+        kind: "github-limited-mode",
+        defaultYes: false,
+        message: "La protection GitHub partagée n’est pas disponible avec les capacités actuelles. Continuer en mode limité explicite (hooks + CI, sans blocage distant des fusions) ?",
+      });
+      if (limitedMode) {
+        planOptions = {
+          ...planOptions,
+          githubRuleset: "off",
+          provided: { ...planOptions.provided, githubRuleset: true },
+        };
+        current = { ...createPlanFor(args.projectRoot, selectedProfile, selectedModules, planOptions), ...(stability ? { stability } : {}) };
+      }
+    }
     if (current.stability?.stable === false) {
       console.log("Le dossier semble encore actif après la fenêtre de stabilité. Le plan reste protégé et sera revérifié juste avant toute application.");
     }

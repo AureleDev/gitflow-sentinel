@@ -19,8 +19,11 @@ export function githubLocalState(remote) {
     connected: false,
     visibility: "",
     defaultBranch: "",
+    deleteBranchOnMerge: null,
+    remotePolicy: { capability: "unchecked", reason: "Remote inspection was not requested." },
     permissions: {},
     remoteBranches: [],
+    remoteBranchTips: {},
     ruleset: { readable: false, present: false },
   };
 }
@@ -178,14 +181,19 @@ export function applyRuleset(root, slug, existingId, payload) {
   );
 }
 
-function remoteBranches(root, timeoutMs) {
+function remoteBranchState(root, timeoutMs) {
   const result = run("git", ["-C", root, "ls-remote", "--heads", "origin"], root, { timeout: timeoutMs });
-  if (isFailure(result)) return [];
-  return String(result)
+  if (isFailure(result)) return { branches: [], tips: {} };
+  const entries = String(result)
     .split(/\r?\n/)
-    .map((line) => line.match(/\srefs\/heads\/(.+)$/)?.[1] || "")
+    .map((line) => line.match(/^(\S+)\s+refs\/heads\/(.+)$/))
     .filter(Boolean)
-    .sort();
+    .map((match) => ({ tip: match[1], branch: match[2] }))
+    .sort((left, right) => left.branch.localeCompare(right.branch));
+  return {
+    branches: entries.map((entry) => entry.branch),
+    tips: Object.fromEntries(entries.map((entry) => [entry.branch, entry.tip])),
+  };
 }
 
 function inspectRuleset(root, slug, timeoutMs) {
@@ -211,14 +219,17 @@ export function inspectGitHubProvider(root, remote, { timeoutMs = DEFAULT_REMOTE
     connected: false,
     visibility: "",
     defaultBranch: "",
+    deleteBranchOnMerge: null,
+    remotePolicy: { capability: "unknown", reason: "Repository capability has not been resolved." },
     permissions: {},
     remoteBranches: [],
+    remoteBranchTips: {},
     ruleset: { readable: false, present: false },
   };
   if (!authenticated || !slug) return base;
   const result = run(
     "gh",
-    ["repo", "view", slug, "--json", "nameWithOwner,visibility,defaultBranchRef,viewerPermission"],
+    ["repo", "view", slug, "--json", "nameWithOwner,visibility,defaultBranchRef,viewerPermission,deleteBranchOnMerge"],
     root,
     { timeout: timeoutMs },
   );
@@ -227,15 +238,29 @@ export function inspectGitHubProvider(root, remote, { timeoutMs = DEFAULT_REMOTE
   if (!parsed.ok || !parsed.value) return base;
   const value = parsed.value;
   const resolvedSlug = value.nameWithOwner || slug;
+  const visibility = String(value.visibility || "").toLowerCase();
+  const ruleset = inspectRuleset(root, resolvedSlug, timeoutMs);
+  const branches = remoteBranchState(root, timeoutMs);
+  const remotePolicy = ruleset.readable
+    ? { capability: "ruleset", reason: "Repository rulesets are readable." }
+    : {
+      capability: "unavailable",
+      reason: visibility === "public"
+        ? "Rulesets should be available for public repositories; check repository permissions and GitHub API access."
+        : "Rulesets and protected branches for private repositories require GitHub Pro, Team, or Enterprise; the API may also be refusing the current permission.",
+    };
   return {
     ...base,
     connected: true,
     slug: resolvedSlug,
-    visibility: String(value.visibility || "").toLowerCase(),
+    visibility,
     defaultBranch: value.defaultBranchRef?.name || "",
+    deleteBranchOnMerge: Boolean(value.deleteBranchOnMerge),
     permissions: { viewer: value.viewerPermission || "" },
-    remoteBranches: remoteBranches(root, timeoutMs),
-    ruleset: inspectRuleset(root, resolvedSlug, timeoutMs),
+    remoteBranches: branches.branches,
+    remoteBranchTips: branches.tips,
+    ruleset,
+    remotePolicy,
   };
 }
 

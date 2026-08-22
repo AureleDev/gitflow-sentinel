@@ -4,6 +4,7 @@ import { rulesetMatches } from "./core/providers/github.mjs";
 import { modulesFor } from "./core/config.mjs";
 import { compactPendingActions } from "./core/public-output.mjs";
 import { discoverLocalWorkflowChecks } from "./core/workflow-checks.mjs";
+import { inspectLocalBranchHygiene, inspectRemoteBranchHygiene } from "./core/branch-hygiene.mjs";
 
 function verifyRequiredCheckSources(root, snapshot, config) {
   const expected = config.github.requiredStatusChecks || [];
@@ -19,6 +20,9 @@ function verifyRuleset(snapshot, config) {
   if (!snapshot.provider.github.checked) return { status: "pending", detail: "GitHub was not queried; rerun with --remote." };
   if (!snapshot.provider.github.connected) return { status: "pending", detail: "GitHub remote is not connected." };
   const ruleset = snapshot.provider.github.ruleset;
+  if (snapshot.provider.github.remotePolicy?.capability === "unavailable") {
+    return { status: "fail", detail: `Shared remote enforcement unavailable: ${snapshot.provider.github.remotePolicy.reason}` };
+  }
   if (!ruleset.readable) return { status: "error", detail: "GitHub ruleset state could not be read." };
   const remoteBranches = new Set(snapshot.provider.github.remoteBranches);
   const missing = config.vcs.protectedBranches.filter((branch) => !remoteBranches.has(branch));
@@ -53,6 +57,15 @@ function verifyDefaultBranch(snapshot, config) {
     : { status: "fail", detail: `GitHub default branch is ${snapshot.provider.github.defaultBranch || "unknown"}; expected ${expected}.` };
 }
 
+function verifyMergedBranchCleanup(snapshot, config) {
+  if (!config.github.deleteBranchOnMerge) return { status: "pass", detail: "Automatic merged-branch deletion is not requested." };
+  if (!snapshot.provider.github.checked) return { status: "pending", detail: "GitHub was not queried; rerun with --remote." };
+  if (!snapshot.provider.github.connected) return { status: "pending", detail: "GitHub remote is not connected." };
+  return snapshot.provider.github.deleteBranchOnMerge
+    ? { status: "pass", detail: "GitHub deletes pull-request head branches after merge." }
+    : { status: "fail", detail: "GitHub automatic deletion of merged pull-request branches is disabled." };
+}
+
 try {
   const args = parseProjectArgs(process.argv.slice(2), { output: false });
   if (args.help) {
@@ -60,17 +73,50 @@ try {
   } else {
     const { snapshot, loaded, plan } = createPlanFor(args.projectRoot, args.profile, args.modules, args);
     const localActions = plan.actions.filter((action) => !action.type.startsWith("github-"));
+    const localBranchHygiene = snapshot.git.isRepo
+      ? inspectLocalBranchHygiene(args.projectRoot, loaded.config)
+      : { merged: [] };
+    const remoteBranchHygiene = snapshot.provider.github.checked
+      ? inspectRemoteBranchHygiene(args.projectRoot, loaded.config, snapshot.provider.github, localBranchHygiene)
+      : { checked: false, merged: [] };
+    const deadLocalBranches = localBranchHygiene.merged.filter((item) => item.deletable);
+    const deadRemoteBranches = remoteBranchHygiene.merged.filter((item) => item.deletable);
     const checks = [
       { id: "config", status: loaded.source === "file" ? "pass" : "fail", detail: loaded.source },
       { id: "local-foundations", status: localActions.length ? "fail" : "pass", detail: `${localActions.length} pending action(s)` },
+      {
+        id: "merged-local-branches",
+        status: deadLocalBranches.length ? "fail" : "pass",
+        detail: deadLocalBranches.length
+          ? `${deadLocalBranches.length} merged short-lived branch(es) need cleanup: ${deadLocalBranches.map((item) => item.branch).join(", ")}.`
+          : "No merged short-lived local branch remains.",
+      },
     ];
-    if (modulesFor(loaded.config).includes("github") && loaded.config.github.manageRuleset) {
-      checks.push({ id: "ci-required-check-sources", ...verifyRequiredCheckSources(args.projectRoot, snapshot, loaded.config) });
+    if (modulesFor(loaded.config).includes("github")) {
       checks.push({ id: "github-branches", ...verifyRemoteBranches(snapshot, loaded.config) });
       if (loaded.config.vcs.strategy === "git-flow") {
         checks.push({ id: "github-default-branch", ...verifyDefaultBranch(snapshot, loaded.config) });
       }
-      checks.push({ id: "github-ruleset", ...verifyRuleset(snapshot, loaded.config) });
+      checks.push({ id: "github-merged-branch-cleanup", ...verifyMergedBranchCleanup(snapshot, loaded.config) });
+      checks.push({
+        id: "merged-remote-branches",
+        status: !remoteBranchHygiene.checked ? "pending" : deadRemoteBranches.length ? "fail" : "pass",
+        detail: !remoteBranchHygiene.checked
+          ? "GitHub branch hygiene could not be checked; rerun with --remote and verify authentication."
+          : deadRemoteBranches.length
+            ? `${deadRemoteBranches.length} merged remote branch(es) need cleanup: ${deadRemoteBranches.map((item) => item.branch).join(", ")}.`
+            : "No merged short-lived remote branch remains.",
+      });
+      if (loaded.config.github.manageRuleset) {
+        checks.push({ id: "ci-required-check-sources", ...verifyRequiredCheckSources(args.projectRoot, snapshot, loaded.config) });
+        checks.push({ id: "github-ruleset", ...verifyRuleset(snapshot, loaded.config) });
+      } else {
+        checks.push({
+          id: "github-ruleset",
+          status: "warning",
+          detail: "Remote merge enforcement is explicitly disabled; CI reports results but is not a merge gate.",
+        });
+      }
     }
     const failed = checks.some((check) => ["fail", "error"].includes(check.status));
     const pending = checks.some((check) => check.status === "pending");

@@ -37,7 +37,8 @@ reports the errors and preserves the original bytes.
     "reviewers": 0,
     "adminBypass": "none",
     "manageRuleset": true,
-    "requiredStatusChecks": ["branch-policy", "quality"]
+    "requiredStatusChecks": ["branch-policy", "quality"],
+    "deleteBranchOnMerge": true
   },
   "quality": {
     "verifiedCommands": ["npm test"]
@@ -61,6 +62,17 @@ commandes prouvées est générée.
 sur un dépôt personnel. Le profil `hardened` utilise une revue et aucun bypass.
 `pull_request` est un choix explicite qui conserve une trace de PR mais peut
 contourner les règles du ruleset pour l’administrateur concerné.
+
+`github.deleteBranchOnMerge` active la suppression automatique par GitHub de la
+branche source après fusion d’une PR. La commande `cleanup` traite en complément
+les branches historiques : elle ne propose une suppression distante que si une
+PR fusionnée correspond exactement à la pointe distante actuelle.
+
+`github.manageRuleset: false` est un mode limité explicite pour un dépôt où la
+protection distante n’est pas disponible ou n’est pas souhaitée. Sentinel
+continue de configurer et vérifier Git, la CI, les branches distantes et le
+nettoyage après fusion, mais indique que la CI n’est pas une barrière de fusion.
+Le raccourci CLI est `--github-ruleset off`; `required` réactive l’exigence.
 
 ## Profiles
 

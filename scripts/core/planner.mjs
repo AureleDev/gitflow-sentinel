@@ -16,6 +16,7 @@ import { rulesetMatches } from "./providers/github.mjs";
 import { serializeMergedJson } from "./json-merge.mjs";
 import { enabledModules, MODULE_ORDER } from "./modules/registry.mjs";
 import { validQualityEvidence } from "./quality-evidence.mjs";
+import { inspectLocalBranchHygiene, inspectRemoteBranchHygiene } from "./branch-hygiene.mjs";
 import { mergeManagedBlock } from "./managed-block.mjs";
 
 function content(file) {
@@ -96,6 +97,7 @@ function agentsBlock(config) {
 - Run the documented formatter, lint, test, and build checks relevant to a change.
 - Never edit a protected branch directly. Start each implementation on a short-lived branch from the configured integration branch.
 - Before ending a completed task, leave a tested Git checkpoint: commit the intended changes, report push/PR state, and complete the approved merge or explicitly report the external blocker.
+- After an approved merge, remove the merged short-lived branch locally and remotely when its tip is unchanged. Never delete a protected, active, checked-out, changed, or unmerged branch.
 - Never print, copy, commit, or persist credentials and secret values.
 - Preview destructive, external, or public actions and obtain explicit approval.
 - Use \`gitflow-sentinel inspect\`, \`plan\`, \`apply\`, and \`verify\` for project-foundation changes.
@@ -421,6 +423,22 @@ export function buildPlan(root, snapshot, config, { source = "generated", legacy
   const qualityEvidence = validQualityEvidence(root, snapshot, config.quality.verifiedCommands);
   const attestedCommands = config.quality.verifiedCommands.filter((command) => qualityEvidence[command]);
   const unattestedCommands = config.quality.verifiedCommands.filter((command) => !qualityEvidence[command]);
+  const localBranchHygiene = snapshot.git.isRepo
+    ? inspectLocalBranchHygiene(root, config)
+    : { merged: [] };
+  const remoteBranchHygiene = snapshot.provider.github.checked
+    ? inspectRemoteBranchHygiene(root, config, snapshot.provider.github, localBranchHygiene)
+    : { checked: false, merged: [] };
+  const deadLocalBranches = localBranchHygiene.merged.filter((item) => item.deletable);
+  const deadRemoteBranches = remoteBranchHygiene.merged.filter((item) => item.deletable);
+
+  if (deadLocalBranches.length || deadRemoteBranches.length) {
+    recommendations.push({
+      module: "git",
+      severity: "decision",
+      message: `${deadLocalBranches.length} local and ${deadRemoteBranches.length} remote fully merged short-lived branch(es) remain. Review them with gitflow-sentinel cleanup${snapshot.provider.github.checked ? " --remote" : ""}.`,
+    });
+  }
 
   if (snapshot.git.whitespaceDebt?.findings) {
     recommendations.push({
@@ -667,9 +685,35 @@ Use the \`configure-project\` skill for repository-foundation changes.`, "Add a 
           },
         });
       }
+      if (
+        config.github.deleteBranchOnMerge &&
+        snapshot.provider.github.deleteBranchOnMerge === false
+      ) {
+        actions.push({
+          id: actionId(actions.length, "github", "github-delete-branch-on-merge"),
+          module: "github",
+          type: "github-delete-branch-on-merge",
+          risk: "R3",
+          description: "Enable automatic deletion of pull-request head branches after merge on GitHub.",
+          precondition: {
+            slug: snapshot.provider.github.slug,
+            deleteBranchOnMerge: false,
+          },
+        });
+      }
     }
     const allProtectedBranchesReachable = config.vcs.protectedBranches.every((branch) => plannedRemoteBranches.has(branch));
-    if (config.github.manageRuleset && snapshot.provider.github.connected && !snapshot.provider.github.ruleset.readable) {
+    if (
+      config.github.manageRuleset &&
+      snapshot.provider.github.connected &&
+      snapshot.provider.github.remotePolicy?.capability === "unavailable"
+    ) {
+      recommendations.push({
+        module: "github",
+        severity: "error",
+        message: `Shared GitHub enforcement is unavailable: ${snapshot.provider.github.remotePolicy.reason} CI remains useful, but Sentinel will not claim that merges are remotely enforced. After explicit acceptance, use --github-ruleset off for a declared limited mode.`,
+      });
+    } else if (config.github.manageRuleset && snapshot.provider.github.connected && !snapshot.provider.github.ruleset.readable) {
       recommendations.push({
         module: "github",
         severity: "error",
@@ -703,6 +747,12 @@ Use the \`configure-project\` skill for repository-foundation changes.`, "Add a 
       });
     } else if (config.github.manageRuleset && snapshot.provider.github.checked && !snapshot.provider.github.connected) {
       recommendations.push({ module: "github", severity: "info", message: "Ruleset planning is deferred until an authenticated GitHub remote exists." });
+    } else if (!config.github.manageRuleset && snapshot.provider.github.connected) {
+      recommendations.push({
+        module: "github",
+        severity: "info",
+        message: "GitHub ruleset enforcement is explicitly disabled. CI can report failures, but it cannot prevent direct updates or merges without a supported remote rule.",
+      });
     }
   }
 
@@ -732,7 +782,10 @@ Use the \`configure-project\` skill for repository-foundation changes.`, "Add a 
           slug: snapshot.provider.github.slug || "",
           visibility: snapshot.provider.github.visibility || "",
           defaultBranch: snapshot.provider.github.defaultBranch || "",
+          deleteBranchOnMerge: snapshot.provider.github.deleteBranchOnMerge ?? null,
+          remotePolicy: snapshot.provider.github.remotePolicy || { capability: "unchecked", reason: "" },
           remoteBranches: snapshot.provider.github.remoteBranches || [],
+          remoteBranchTips: snapshot.provider.github.remoteBranchTips || {},
           ruleset: snapshot.provider.github.ruleset || { readable: false, present: false },
         },
       },

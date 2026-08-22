@@ -16,7 +16,7 @@ Son objectif central est également de préserver le cycle de travail Git :
 `main` reste stable, `dev` reçoit l’intégration, le développement se fait sur
 des branches courtes et une tâche terminée doit laisser un checkpoint Git clair.
 
-> **Alpha publique — `0.0.3-alpha.3`.** Utilisez cette version sur un projet
+> **Alpha publique — `0.0.3-alpha.4`.** Utilisez cette version sur un projet
 > versionné ou une copie de travail et relisez les actions R2/R3 proposées.
 
 ## Installer une seule fois sur l’ordinateur

@@ -1,4 +1,4 @@
-# managed-by: gitflow-sentinel; guardrails-version: 0.0.3-alpha.3
+# managed-by: gitflow-sentinel; guardrails-version: 0.0.3-alpha.4
 # Codex execpolicy rules: defense-in-depth for universally destructive commands.
 # Branch-model decisions (protected branches, PR routes) are enforced by the
 # config-aware hook in .gitflow-sentinel/hooks/guard.mjs, not here.

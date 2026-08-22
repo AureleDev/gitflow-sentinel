@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,15 +23,6 @@ function npmInvocation() {
 
 function installGlobalCli() {
   const npm = npmInvocation();
-  const args = [
-    ...npm.prefix,
-    "install",
-    "--global",
-    "--ignore-scripts",
-    "--no-audit",
-    "--no-fund",
-    PACKAGE_ROOT,
-  ];
   const options = {
     encoding: "utf8",
     env: process.env,
@@ -39,12 +30,38 @@ function installGlobalCli() {
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 180_000,
   };
+  const staging = mkdtempSync(path.join(os.tmpdir(), "gitflow-sentinel-bootstrap-"));
   try {
-    execFileSync(npm.command, args, options);
-  } catch (error) {
-    const diagnostics = `${error.stdout || ""}\n${error.stderr || ""}`;
-    if (!/\bEEXIST\b/.test(diagnostics) || !/gitflow-sentinel/i.test(diagnostics)) throw error;
-    execFileSync(npm.command, [...args, "--force"], options);
+    const packedResult = JSON.parse(execFileSync(npm.command, [
+      ...npm.prefix,
+      "pack",
+      PACKAGE_ROOT,
+      "--pack-destination",
+      staging,
+      "--ignore-scripts",
+      "--json",
+    ], options));
+    const packed = Array.isArray(packedResult) ? packedResult : Object.values(packedResult);
+    const archive = path.join(staging, packed[0]?.filename || "");
+    if (!packed[0]?.filename || !existsSync(archive)) throw new Error("npm pack did not produce the bootstrap archive.");
+    const args = [
+      ...npm.prefix,
+      "install",
+      "--global",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      archive,
+    ];
+    try {
+      execFileSync(npm.command, args, options);
+    } catch (error) {
+      const diagnostics = `${error.stdout || ""}\n${error.stderr || ""}`;
+      if (!/\bEEXIST\b/.test(diagnostics) || !/gitflow-sentinel/i.test(diagnostics)) throw error;
+      execFileSync(npm.command, [...args, "--force"], options);
+    }
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
   }
 }
 

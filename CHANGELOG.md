@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.0.3-alpha.4] — 2026-08-22
+
+### Fixed
+
+- One-command bootstrap now packs the exact running package before installing
+  it globally, so npm copies a durable archive instead of leaving the CLI
+  linked to an ephemeral `npx` cache directory.
+- Real archive validation fails if the bootstrap global package is a symbolic
+  link, preventing this installation regression from returning.
+
 ## [0.0.3-alpha.3] — 2026-08-22
 
 ### Added

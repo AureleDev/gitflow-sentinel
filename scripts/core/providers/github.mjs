@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { run, isFailure } from "../../lib.mjs";
 
 export const RULESET_NAME = "gitflow-sentinel";
 export const DEFAULT_REMOTE_TIMEOUT_MS = 15_000;
+export const ADMIN_REPOSITORY_ROLE_ID = 5;
 
 export function githubRepoSlug(remote) {
   const match = String(remote).match(/github\.com[/:]([^/\s]+)\/([^/\s]+?)(?:\.git)?$/i);
@@ -32,6 +34,19 @@ function parseJsonResult(result, fallback) {
 export function normalizeRuleset(value) {
   if (!value) return { readable: true, present: false };
   const pullRequest = (value.rules || []).find((rule) => rule.type === "pull_request");
+  const bypassActors = (value.bypass_actors || []).map((actor) => ({
+    actorId: actor.actor_id,
+    actorType: actor.actor_type,
+    bypassMode: actor.bypass_mode,
+  })).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  const fingerprintSource = {
+    name: value.name,
+    target: value.target,
+    enforcement: value.enforcement,
+    conditions: value.conditions,
+    rules: value.rules,
+    bypass_actors: value.bypass_actors,
+  };
   return {
     readable: true,
     present: true,
@@ -40,10 +55,29 @@ export function normalizeRuleset(value) {
     include: value.conditions?.ref_name?.include || [],
     ruleTypes: (value.rules || []).map((rule) => rule.type).sort(),
     reviewers: pullRequest?.parameters?.required_approving_review_count ?? null,
+    bypassActors,
+    fingerprint: createHash("sha256").update(JSON.stringify(fingerprintSource)).digest("hex"),
   };
 }
 
-export function buildRulesetPayload(branches, reviewers) {
+function adminBypassActor(adminBypass) {
+  return adminBypass === "pull_request"
+    ? { actor_id: ADMIN_REPOSITORY_ROLE_ID, actor_type: "RepositoryRole", bypass_mode: "pull_request" }
+    : null;
+}
+
+function preservedBypassActors(currentRuleset, adminBypass) {
+  const actors = (currentRuleset?.bypass_actors || []).filter((actor) => !(
+    actor.actor_type === "RepositoryRole" && actor.actor_id === ADMIN_REPOSITORY_ROLE_ID
+  ));
+  const managed = adminBypassActor(adminBypass);
+  return managed ? [...actors, managed] : actors;
+}
+
+export function buildRulesetPayload(branches, reviewers, { adminBypass = "none", currentRuleset = null } = {}) {
+  const currentRules = Array.isArray(currentRuleset?.rules) ? currentRuleset.rules : [];
+  const currentPullRequest = currentRules.find((rule) => rule.type === "pull_request");
+  const unmanagedRules = currentRules.filter((rule) => !["deletion", "non_fast_forward", "pull_request"].includes(rule.type));
   return {
     name: RULESET_NAME,
     target: "branch",
@@ -60,6 +94,7 @@ export function buildRulesetPayload(branches, reviewers) {
       {
         type: "pull_request",
         parameters: {
+          ...(currentPullRequest?.parameters || {}),
           dismiss_stale_reviews_on_push: true,
           require_code_owner_review: false,
           require_last_push_approval: false,
@@ -67,16 +102,21 @@ export function buildRulesetPayload(branches, reviewers) {
           required_review_thread_resolution: true,
         },
       },
+      ...unmanagedRules,
     ],
-    bypass_actors: [],
+    bypass_actors: preservedBypassActors(currentRuleset, adminBypass),
   };
 }
 
-export function rulesetMatches(current, branches, reviewers) {
+export function rulesetMatches(current, branches, reviewers, adminBypass = "none") {
   if (!current?.readable || !current.present || current.enforcement !== "active") return false;
   const types = new Set(current.ruleTypes || []);
   if (!["deletion", "non_fast_forward", "pull_request"].every((type) => types.has(type))) return false;
   if (current.reviewers !== reviewers) return false;
+  const adminActor = (current.bypassActors || []).find((actor) =>
+    actor.actorType === "RepositoryRole" && actor.actorId === ADMIN_REPOSITORY_ROLE_ID);
+  if (adminBypass === "pull_request" && adminActor?.bypassMode !== "pull_request") return false;
+  if (adminBypass === "none" && adminActor) return false;
   const included = new Set(current.include || []);
   const expected = branches.map((branch) => `refs/heads/${branch}`);
   return expected.length > 0 && expected.every((branch) => included.has(branch));
@@ -175,11 +215,11 @@ export const githubProviderAdapter = {
   id: "github",
   inspect: inspectGitHubProvider,
   buildRulesetPayload,
-  diffRuleset(current, branches, reviewers) {
-    return rulesetMatches(current, branches, reviewers) ? [] : [{ type: "github-ruleset" }];
+  diffRuleset(current, branches, reviewers, adminBypass) {
+    return rulesetMatches(current, branches, reviewers, adminBypass) ? [] : [{ type: "github-ruleset" }];
   },
   applyRuleset,
-  verifyRuleset(value, branches, reviewers) {
-    return rulesetMatches(normalizeRuleset(value), branches, reviewers);
+  verifyRuleset(value, branches, reviewers, adminBypass) {
+    return rulesetMatches(normalizeRuleset(value), branches, reviewers, adminBypass);
   },
 };

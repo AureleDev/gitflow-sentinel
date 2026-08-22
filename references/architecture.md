@@ -57,11 +57,10 @@ Each registered module implements
 `detect`, `recommend`, `plan`, `apply`, `verify`, `rollback` and `uninstall`.
 The transaction engine routes actions and rollback through that registry
 instead of accepting arbitrary module/action combinations. V1 modules are Git,
-the optional historical local Git policy, GitHub, agents, documentation,
-quality, CI, security, dependencies and release preparation. The standard
-profile does not install the historical policy runtime.
-Interactive setup offers it as an explicit choice and describes it as local
-defense in depth, not shared enforcement.
+the local Git policy, GitHub, agents, documentation, quality, CI, security,
+dependencies and release preparation. The standard profile installs the policy
+runtime as local defense in depth; CI and GitHub rules remain the shared
+enforcement layer.
 
 ## Local and provider inspection
 
@@ -94,7 +93,9 @@ instead of reusing a path-only hash.
 GitHub is the only V1 provider. Its mutations are R3. The adapter uses a
 dedicated `gitflow-sentinel` ruleset, preserves all unrelated repository
 settings, reads back the saved result and returns a failure on any refused
-operation.
+operation. The standard ruleset can grant repository administrators a
+pull-request-only bypass so a sole maintainer can merge an approved, green PR
+without enabling direct protected-branch pushes.
 
 No source push is part of repository creation. GitLab and MCP can be added
 behind the same contracts after the CLI JSON formats stabilize.

@@ -10,12 +10,13 @@
   },
   "vcs": {
     "provider": "github",
-    "strategy": "trunk",
+    "strategy": "git-flow",
     "stableBranch": "main",
-    "integrationBranch": "main",
+    "integrationBranch": "dev",
     "legacyBranch": "master",
     "protectedBranches": [
-      "main"
+      "main",
+      "dev"
     ]
   },
   "agents": {
@@ -29,6 +30,7 @@
     "createRepository": false,
     "owner": "",
     "reviewers": 1,
+    "adminBypass": "pull_request",
     "manageRuleset": true
   },
   "quality": {
@@ -42,6 +44,7 @@
   "modules": {
     "enabled": [
       "git",
+      "git-policy",
       "github",
       "agents",
       "docs",

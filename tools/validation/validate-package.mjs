@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -171,6 +171,17 @@ try {
     true,
     "global install did not install the Claude Code skill",
   );
+  const globalPackage = [
+    path.join(globalPrefix, "node_modules", "gitflow-sentinel"),
+    path.join(globalPrefix, "lib", "node_modules", "gitflow-sentinel"),
+  ].find((candidate) => existsSync(candidate));
+  assert.ok(globalPackage, "bootstrap did not install the global CLI package");
+  assert.equal(
+    lstatSync(globalPackage).isSymbolicLink(),
+    false,
+    "bootstrap left the global CLI linked to a temporary package directory",
+  );
+  assert.equal(JSON.parse(readFileSync(path.join(globalPackage, "package.json"), "utf8")).version, packageVersion);
   assert.equal(JSON.parse(readFileSync(path.join(installed, "package.json"), "utf8")).version, packageVersion);
   console.log(`Package validation passed: ${packed[0].filename}`);
 } finally {

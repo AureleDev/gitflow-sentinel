@@ -19,15 +19,25 @@ All notable changes to this project are documented here. The format is based on
 - Doctor checks the required branches, managed runtime, runtime/CLI version,
   native hook activation, and agent hook wiring instead of reporting a profile
   healthy without its expected guardrails.
-- GitHub rulesets can grant repository administrators a pull-request-only
-  bypass, avoiding the sole-maintainer self-review deadlock while keeping
-  protected-branch pushes blocked and auditable through a PR.
+- GitHub rulesets now own and verify an explicit list of required status-check
+  contexts. This repository uses stable `branch-policy` and `quality-gate`
+  contexts, with the latter aggregating the complete OS/Node matrix.
+- Interactive setup collects missing GitHub owner, visibility and repository
+  creation decisions, then can continue through successive immutable remote
+  synchronization plans.
+- Setup waits for a short stable-state window and can rebind an approval to a
+  new hash only when the complete action surface is unchanged.
+- Inspection reports existing staged or unstaged whitespace findings as
+  separate quality debt without rewriting the affected files.
 
 ### Changed
 
 - The `standard` profile includes `git-policy`; `hardened` adds stronger
   scanning, ownership, provenance, and review controls rather than being the
   only profile with local workflow feedback.
+- New standard configurations require PRs and CI with zero approving reviews
+  and no admin bypass; hardened configurations require one independent review.
+  Pull-request-only administrator bypass remains an explicit option.
 - Existing `sentinel.config.json` files now honor explicit CLI profile,
   strategy, agent, quality, visibility, owner, and reviewer options. Intentional
   recorded trunk configurations remain unchanged until migration is requested.
@@ -45,6 +55,8 @@ All notable changes to this project are documented here. The format is based on
   advisory.
 - Verification no longer treats a ruleset as compliant when a required remote
   branch is missing or GitHub still points to the wrong integration branch.
+- Verification also fails when a configured required check has no corresponding
+  local workflow job or is absent from the GitHub ruleset.
 - Ruleset updates preserve unmanaged bypass actors, pull-request parameters and
   additional rules, and remote fingerprints now invalidate stale plans when
   any of that policy changes.

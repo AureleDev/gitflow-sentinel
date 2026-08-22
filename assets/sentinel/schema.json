@@ -99,7 +99,8 @@
           "uniqueItems": true,
           "items": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "pattern": "^[^\\r\\n\\u0000]+$"
           }
         }
       }
@@ -133,7 +134,8 @@
         "owner",
         "reviewers",
         "adminBypass",
-        "manageRuleset"
+        "manageRuleset",
+        "requiredStatusChecks"
       ],
       "properties": {
         "createRepository": {
@@ -154,6 +156,16 @@
         },
         "manageRuleset": {
           "type": "boolean"
+        },
+        "requiredStatusChecks": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^\\r\\n\\u0000]+$"
+          },
+          "description": "Exact GitHub check contexts that must pass before a protected branch can be updated."
         }
       }
     },

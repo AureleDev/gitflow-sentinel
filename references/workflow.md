@@ -54,8 +54,9 @@ flowchart TD
   M -- "Yes" --> O["Second plan should be empty"]
 ```
 
-Local inspection is the default. Add `--remote` only when current GitHub state
-is required. `--offline` forbids remote inspection.
+Local inspection is the default for individual commands. Interactive `setup`
+enables remote inspection when a GitHub repository is already linked or when
+the user chooses to create one. `--offline` forbids remote inspection.
 
 ## Quality commands
 
@@ -84,10 +85,11 @@ The current GitHub adapter can create a repository and manage only its dedicated
 visibility or general settings of an existing repository remains a separately
 performed and verified R3 action in this alpha.
 
-The standard ruleset gives repository administrators a pull-request-only
-bypass. This resolves the sole-maintainer review deadlock without allowing
-direct pushes to `main` or `dev`; set `github.adminBypass` to `none` when an
-independent reviewer is always available.
+The standard ruleset requires pull requests and configured CI checks, but zero
+approving reviews and no administrator bypass. This resolves the sole-maintainer
+self-review deadlock without allowing direct pushes to `main` or `dev`.
+Hardened configurations require an independent review. A pull-request-only
+administrator bypass is available only as an explicit configuration choice.
 
 ## Recovery and ownership
 

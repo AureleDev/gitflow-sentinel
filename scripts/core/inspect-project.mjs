@@ -40,6 +40,19 @@ function sanitizeRemote(value) {
   return redactText(value);
 }
 
+function whitespaceDebt(root) {
+  let findings = 0;
+  for (const args of [["diff", "--check"], ["diff", "--cached", "--check"]]) {
+    const result = run("git", ["-C", root, ...args], root);
+    if (!isFailure(result)) continue;
+    const diagnostic = String(result.stdout || result.stderr || "");
+    findings += diagnostic.split(/\r?\n/).filter((line) =>
+      /: (?:trailing whitespace|new blank line at EOF)\.?$/i.test(line.trim()),
+    ).length;
+  }
+  return { checked: true, findings };
+}
+
 export function inspectProject(root, {
   remote: inspectRemote = false,
   remoteTimeoutMs = DEFAULT_REMOTE_TIMEOUT_MS,
@@ -91,6 +104,7 @@ export function inspectProject(root, {
       hookManager: manager?.name || "",
       longPaths: isRepo ? gitValue(root, ["config", "--get", "core.longpaths"]).toLowerCase() === "true" : false,
       longPathsLocal: isRepo ? gitValue(root, ["config", "--local", "--get", "core.longpaths"]) : "",
+      whitespaceDebt: isRepo ? whitespaceDebt(root) : { checked: false, findings: 0 },
     },
     technology: {
       ...technology,

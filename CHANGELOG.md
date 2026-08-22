@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- GitHub rulesets can grant repository administrators a pull-request-only
+  bypass, avoiding the sole-maintainer self-review deadlock while keeping
+  protected-branch pushes blocked and auditable through a PR.
+
+### Fixed
+
+- Ruleset updates preserve unmanaged bypass actors, pull-request parameters and
+  additional rules, and remote fingerprints now invalidate stale plans when
+  any of that policy changes.
+
 ## [0.0.3-alpha.3] — 2026-08-19
 
 ### Added

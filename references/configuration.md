@@ -35,6 +35,7 @@ reports the errors and preserves the original bytes.
     "createRepository": false,
     "owner": "",
     "reviewers": 1,
+    "adminBypass": "pull_request",
     "manageRuleset": true
   },
   "quality": {
@@ -48,6 +49,12 @@ reports the errors and preserves the original bytes.
   }
 }
 ```
+
+`github.adminBypass` accepte `pull_request` ou `none`. La valeur standard
+`pull_request` évite l'impasse des dépôts personnels tout en exigeant une PR et
+une trace d'audit ; elle n'autorise jamais un push direct vers une branche
+protégée. Le profil `hardened` utilise `none` lorsqu'il crée une nouvelle
+configuration.
 
 ## Profiles
 

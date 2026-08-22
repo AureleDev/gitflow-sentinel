@@ -340,7 +340,13 @@ function applyGitHubPushBranch(transaction, action) {
     "git",
     ["-C", root, "push", "--set-upstream", "origin", `${action.branchName}:${action.branchName}`],
     root,
-    { timeout: 60_000 },
+    {
+      timeout: 60_000,
+      // The native hook must keep blocking ordinary direct pushes to protected
+      // branches. This exception is limited to the already approved, journaled
+      // R3 action that creates the integration branch and is verified below.
+      env: { GITFLOW_OVERRIDE: "explicit" },
+    },
   );
   if (isFailure(result)) throw new Error(`Could not push ${action.branchName}: ${result.message}`);
   const remoteTip = remoteBranchTip(root, action.branchName);
@@ -384,6 +390,7 @@ function applyGitHubRuleset(transaction, action) {
       path.join(SKILL_ROOT, "scripts", "github-protect.mjs"),
       "--project-root", transaction.plan.root,
       "--reviewers", String(action.reviewers),
+      "--admin-bypass", action.adminBypass ?? "none",
       "--apply",
     ],
     transaction.plan.root,
@@ -572,7 +579,7 @@ function reconcileInFlight(transaction, journalFile, r3Resolutions = new Map()) 
       } else {
         const available = new Set(current.remoteBranches);
         const branches = transaction.plan.desiredState.vcs.protectedBranches.filter((branch) => available.has(branch));
-        if (!rulesetMatches(current.ruleset, branches, action.reviewers)) {
+        if (!rulesetMatches(current.ruleset, branches, action.reviewers, action.adminBypass ?? "none")) {
           throw new Error(`Cannot accept ${action.id}: the expected GitHub ruleset was not verified.`);
         }
       }

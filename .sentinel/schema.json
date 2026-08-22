@@ -132,6 +132,7 @@
         "createRepository",
         "owner",
         "reviewers",
+        "adminBypass",
         "manageRuleset"
       ],
       "properties": {
@@ -145,6 +146,11 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 10
+        },
+        "adminBypass": {
+          "type": "string",
+          "enum": ["none", "pull_request"],
+          "description": "Allow repository administrators to bypass rules only while merging an auditable pull request."
         },
         "manageRuleset": {
           "type": "boolean"

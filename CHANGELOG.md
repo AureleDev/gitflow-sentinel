@@ -6,19 +6,7 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
-### Added
-
-- GitHub rulesets can grant repository administrators a pull-request-only
-  bypass, avoiding the sole-maintainer self-review deadlock while keeping
-  protected-branch pushes blocked and auditable through a PR.
-
-### Fixed
-
-- Ruleset updates preserve unmanaged bypass actors, pull-request parameters and
-  additional rules, and remote fingerprints now invalidate stale plans when
-  any of that policy changes.
-
-## [0.0.3-alpha.3] — 2026-08-19
+## [0.0.3-alpha.3] — 2026-08-22
 
 ### Added
 
@@ -31,6 +19,9 @@ All notable changes to this project are documented here. The format is based on
 - Doctor checks the required branches, managed runtime, runtime/CLI version,
   native hook activation, and agent hook wiring instead of reporting a profile
   healthy without its expected guardrails.
+- GitHub rulesets can grant repository administrators a pull-request-only
+  bypass, avoiding the sole-maintainer self-review deadlock while keeping
+  protected-branch pushes blocked and auditable through a PR.
 
 ### Changed
 
@@ -54,6 +45,9 @@ All notable changes to this project are documented here. The format is based on
   advisory.
 - Verification no longer treats a ruleset as compliant when a required remote
   branch is missing or GitHub still points to the wrong integration branch.
+- Ruleset updates preserve unmanaged bypass actors, pull-request parameters and
+  additional rules, and remote fingerprints now invalidate stale plans when
+  any of that policy changes.
 
 ## [0.0.3-alpha.2] — 2026-08-15
 

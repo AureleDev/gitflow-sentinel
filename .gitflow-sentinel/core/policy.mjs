@@ -3,7 +3,7 @@
 // without a real repo: feed it config + git state + parsed segments, get back a
 // list of decisions. The hook entrypoints turn `block` decisions into exit
 // code 2 (the convention both Codex and Claude Code honor) and `warn`
-// decisions into advisory stderr lines.
+// decisions into advice delivered to the agent (see host-output.mjs).
 //
 // Override discipline: the override marker can sanction a routine, deliberate
 // action (a one-off direct commit, a sanctioned merge). It can NEVER be used to
@@ -11,12 +11,101 @@
 // Direct-edit payloads also have no portable, auditable marker channel. These
 // four rules ignore hasOverride on purpose. They preserve local feedback; CI
 // and remote rules remain the shared enforcement authority.
+import path from "node:path";
 import * as P from "./parser.mjs";
+import { canonicalPath } from "./event.mjs";
 import {
   isProtected, isShortBranch, headMatchesRoute, commitTypes, conventionalCommitRegex,
-  conventionalMode, historyMode, tagMode, worktreeRoot,
+  conventionalMode, historyMode, tagMode, worktreeRoot, acceptedWorktreeRoots,
 } from "./config.mjs";
 import { scanStagedFiles, scanDiff } from "./secrets.mjs";
+
+// The rules that protect the safety system itself and the history of any
+// repository. They hold even where no Sentinel policy is installed.
+export const UNIVERSAL_CODES = new Set(["NO_VERIFY", "HOOKSPATH_TAMPER", "SECRET_STAGED"]);
+
+const quoted = (value) => (/\s/.test(value) ? `"${value}"` : value);
+
+function isBeneath(parent, child) {
+  const relative = path.relative(canonicalPath(parent), canonicalPath(child));
+  return relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+function describeWorktree(worktree, inspect) {
+  const { changed, ageDays } = inspect(worktree.path);
+  const age = ageDays === null ? "no commit yet" : `last commit ${ageDays} day(s) ago`;
+  return `${worktree.path} — ${worktree.branch || "(detached)"}, ${age}, ${changed} uncommitted file(s)`;
+}
+
+// Rule 11. `git worktree list`, `prune` and a plain `remove` (which Git itself
+// refuses on a modified worktree) need no decision.
+function worktreeDecisions(op, { config, state, seg, worktrees, inspect, hasOverride, alreadyAdded }) {
+  if (hasOverride) return [];
+  const out = [];
+  const mainRoot = worktrees[0]?.path || state.root || ".";
+  const from = seg.dir || state.root || ".";
+  const unknown = !op.path || P.isDynamicPath(op.path);
+  const exception = `Sanctioned exception: run it as \`${config.overrideMarker} <command>\`.`;
+
+  if (op.action === "remove" && op.force) {
+    const wanted = op.path.replace(/\\/g, "/").replace(/\/+$/, "");
+    const match = unknown ? null : worktrees.slice(1).find((item) =>
+      canonicalPath(item.path) === canonicalPath(path.resolve(from, op.path)) ||
+      item.path.replace(/\\/g, "/").endsWith(`/${wanted}`));
+    const changed = match ? inspect(match.path).changed : 0;
+    if (changed) {
+      out.push(decision("block", "WORKTREE_FORCE_DIRTY",
+        `Removing ${match.path} with --force would lose ${changed} uncommitted file(s).`, [
+          "Commit them on the worktree's branch (or stash them), then remove it without --force.",
+          exception,
+        ]));
+    } else if (unknown) {
+      out.push(decision("warn", "WORKTREE_UNVERIFIED",
+        "The worktree to remove with --force could not be identified.", [
+          "Check that it has no uncommitted files first: git -C <path> status --short.",
+        ]));
+    }
+    return out;
+  }
+
+  if (op.action !== "add" && op.action !== "move") return out;
+  if (op.action === "add" && config.worktreesAllowed === false) {
+    return [decision("block", "WORKTREE_DISABLED", "Worktrees are disabled in this project.", [
+      "Work on a short branch in the main folder (worktreesAllowed is false in .gitflow-sentinel.json).",
+      exception,
+    ])];
+  }
+
+  const root = worktreeRoot(config, mainRoot);
+  const shownRoot = (path.relative(from, root) || ".").replace(/\\/g, "/");
+  if (unknown) {
+    out.push(decision("warn", "WORKTREE_UNVERIFIED",
+      "The location of this worktree could not be verified.", [`Keep worktrees under ${shownRoot}.`]));
+  } else if (!acceptedWorktreeRoots(config, mainRoot).some((dir) => isBeneath(dir, path.resolve(from, op.path)))) {
+    const name = path.basename(path.resolve(from, op.path));
+    const target = quoted(`${shownRoot}/${name}`);
+    const suggestion = op.action === "move"
+      ? `git worktree move <worktree> ${target}`
+      : op.base && !op.newBranch
+        ? `git worktree add ${target} ${op.base}`
+        : `git worktree add ${target} -b ${op.newBranch || `feat/${name.replace(/\s+/g, "-")}`} ${op.base || config.integrationBranch}`;
+    out.push(decision("block", "WORKTREE_OUTSIDE_ROOT",
+      `Worktree ${op.path} is outside the agreed folder ${shownRoot}.`, [`Use: ${suggestion}`, exception]));
+  }
+
+  if (op.action === "add") {
+    const active = worktrees.slice(1).filter((item) => !item.prunable);
+    if (active.length + alreadyAdded >= config.maxWorktrees) {
+      out.push(decision("block", "WORKTREE_LIMIT",
+        `Worktree limit reached: ${active.length + alreadyAdded} of ${config.maxWorktrees} (maxWorktrees).`, [
+          ...active.map((item) => describeWorktree(item, inspect)),
+          "Finish or close one first: git worktree remove <path> keeps its branch.",
+          exception,
+        ]));
+    }
+  }
+  return out;
+}
 
 function decision(level, code, message, details = []) {
   return { level, code, message, details };
@@ -36,8 +125,11 @@ export function evaluate(ctx) {
     segments = [],
     hasOverride = false,
     stagedDiff = "",
+    worktrees = [],
+    inspectWorktree = () => ({ changed: 0, ageDays: null }),
   } = ctx;
   const out = [];
+  let addedWorktrees = 0;
   if (!state?.isRepo) return out;
 
   const branch = state.branch || "";
@@ -271,12 +363,13 @@ export function evaluate(ctx) {
       }
     }
 
-    // 11. Worktrees: supported, but steered to a dedicated location.
-    if (P.isWorktree(seg)) {
-      out.push(decision("warn", "WORKTREE", "git worktree is allowed but should stay isolated.", [
-        `Create it under ${worktreeRoot(config)} and never treat it as the principal repo.`,
-        "Remove it when the parallel task is done to avoid stale checkouts.",
-      ]));
+    // 11. Worktrees: one agreed location, a bounded number, no forced loss.
+    const worktree = P.worktreeOp(seg);
+    if (worktree) {
+      out.push(...worktreeDecisions(worktree, {
+        config, state, seg, worktrees, inspect: inspectWorktree, hasOverride, alreadyAdded: addedWorktrees,
+      }));
+      if (worktree.action === "add") addedWorktrees += 1;
     }
 
     // 12. Branch deletion needs a glance that nothing is lost (protected

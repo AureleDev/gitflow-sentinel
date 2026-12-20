@@ -6,6 +6,30 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- `git worktree add` is now blocked outside the agreed folder (`worktreeRoot`,
+  plus `agentWorktreeRoots`) and beyond `maxWorktrees` (3 by default). The
+  message gives the corrected command or lists the existing worktrees.
+  `worktreesAllowed: false` is now honored, and `worktree remove --force` is
+  blocked when it would lose uncommitted files. `worktreeRoot` is written at
+  installation (#20).
+- Generated Dependabot updates target the integration branch, are monthly,
+  grouped and limited to two pull requests per ecosystem. `dependabot/*` is
+  routed to the integration branch only. An unedited file from an earlier
+  version is upgraded.
+
+### Fixed
+
+- Guard warnings now reach the agent and the person instead of being written to
+  an output that hosts ignore; `warnDelivery` selects the channel (#18).
+- The session-start orientation is injected in the agent's context, also when
+  the session starts in a subfolder (#19).
+- Code such as `tokens = tokenize(query)` is no longer reported as a secret, and
+  Sentinel's own runtime is scanned like any other file (#30).
+- Commands are judged with the repository they target (`git -C`, `--git-dir`,
+  `cd … &&`) instead of the session folder.
+
 ## [0.0.3-alpha.4] — 2026-08-22
 
 ### Fixed

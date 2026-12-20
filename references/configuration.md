@@ -125,6 +125,23 @@ custom profile containing `git-policy`. Sentinel preserves project-specific
 fields during migration. When the legacy file is invalid, planning stops with a
 repair recommendation instead of falling back silently.
 
+Fields that control worktrees, warnings and dependency updates:
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `worktreeRoot` | `../<project>-worktrees` | Only folder where `git worktree add` is accepted, relative to the main checkout. Written at installation; a value chosen by the project is preserved. |
+| `agentWorktreeRoots` | `[".claude/worktrees"]` | Other accepted folders, for checkouts managed by an agent host. |
+| `maxWorktrees` | `3` | Maximum number of active secondary worktrees, agent ones included. |
+| `worktreesAllowed` | `true` | `false` blocks every `git worktree add`. |
+| `warnDelivery` | `"context"` | `"context"`, `"ask"` (Claude Code confirmation, `"context"` elsewhere) or `"stderr"`. |
+
+The generated `.github/dependabot.yml` opens grouped monthly updates toward the
+integration branch, at most two per ecosystem, and `dependabot/*` is an accepted
+pull-request head for that branch only. An unedited file from an earlier version
+is upgraded; a customized one is left alone with a recommendation. GitHub always
+opens Dependabot *security* updates toward the default branch, so keep the
+integration branch as the default branch.
+
 Its branch-policy field reference remains in
 [`policy.md`](policy.md). New project-level decisions belong in
 `sentinel.config.json`.

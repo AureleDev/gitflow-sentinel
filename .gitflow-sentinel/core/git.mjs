@@ -3,6 +3,7 @@
 // empty value when git is missing or the command fails, so a hook never throws
 // and accidentally blocks unrelated work.
 import { execFileSync } from "node:child_process";
+import path from "node:path";
 
 export function git(args, cwd = ".") {
   try {
@@ -65,20 +66,43 @@ export function readState(cwd = ".") {
   };
 }
 
+// Identity of the repository behind a checkout: linked worktrees share it.
+export function commonDir(root) {
+  const dir = git(["rev-parse", "--git-common-dir"], root);
+  return dir ? path.resolve(root, dir) : "";
+}
+
+// Parse `git worktree list --porcelain`. The first entry is always the main
+// checkout; the others are the secondary worktrees.
+export function listWorktrees(cwd = ".") {
+  const out = [];
+  for (const line of git(["worktree", "list", "--porcelain"], cwd).split(/\r?\n/)) {
+    if (line.startsWith("worktree ")) {
+      out.push({ path: line.slice("worktree ".length), branch: "", head: "", prunable: false });
+      continue;
+    }
+    const current = out[out.length - 1];
+    if (!current) continue;
+    if (line.startsWith("HEAD ")) current.head = line.slice("HEAD ".length);
+    else if (line.startsWith("branch ")) current.branch = line.slice("branch ".length).replace(/^refs\/heads\//, "");
+    else if (/^prunable\b/.test(line)) current.prunable = true;
+  }
+  return out;
+}
+
+// Details that cost extra Git calls, read only when a worktree rule needs them.
+export function inspectWorktree(dir) {
+  const committed = Number(git(["log", "-1", "--format=%ct"], dir));
+  return {
+    changed: git(["status", "--porcelain"], dir).split(/\r?\n/).filter(Boolean).length,
+    ageDays: committed ? Math.max(0, Math.floor((Date.now() / 1000 - committed) / 86400)) : null,
+  };
+}
+
 // Reads the staged diff so the secrets guard can inspect added lines without a
 // second checkout. Returns "" when nothing is staged or git is unavailable.
 export function stagedDiff(cwd = ".") {
-  // Exclude gitflow-sentinel's own vendored source from the content secret scan.
-  // Its tokenizer and secret-pattern definitions legitimately contain words like
-  // "token"/"secret" (e.g. `const tokens = tokenize(raw)` reads as token=<14-char
-  // value>), which the scanner self-flags as a high-entropy secret assignment —
-  // this otherwise makes the engine unable to commit its own files. Filename-based
-  // detection (scanStagedFiles) still covers the whole repo, including this dir.
-  return git([
-    "diff", "--cached", "--unified=0", "--", ".",
-    ":(exclude).gitflow-sentinel/core/**",
-    ":(exclude).gitflow-sentinel/hooks/**",
-    ":(exclude).gitflow-sentinel/githooks/**",
-    ":(exclude).gitflow-sentinel/activate.mjs",
-  ], cwd);
+  // No path is excluded, Sentinel's own runtime included: the scanner tells code
+  // from literal values, so the engine can commit its own sources.
+  return git(["diff", "--cached", "--unified=0"], cwd);
 }

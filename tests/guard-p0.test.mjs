@@ -230,6 +230,33 @@ test("code assigned to token-like names is not a secret (issue 30)", () => {
   }
 });
 
+test("a JavaScript regex assigned to a token-like name is not a secret (issue 30)", () => {
+  const line = String.raw`const hasRootTokens = /:root\b[^{}]*\{[^}]*--[A-Za-z0-9_-]+\s*:/.test(uncommented);`;
+  for (const file of ["", "+++ b/scripts/check.py\n", "+++ b/src/check.js\n"]) {
+    assert.deepEqual(scanDiff(`${file}+${line}`), [], file);
+  }
+  for (const pattern of [String.raw`const tokenPattern = /^[a-z]+\d{2,}$/gi;`, String.raw`const TOKEN_RE = /--[\w-]+: *var\((.*)\)/;`]) {
+    assert.deepEqual(scanDiff(`+++ b/src/check.ts\n+${pattern}`), [], pattern);
+  }
+});
+
+test("a regex does not hide a real token (issue 30)", () => {
+  const github = ["ghp", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"].join("_");
+  for (const added of [
+    `const hasToken = /^${github}$/.test(value);`,
+    `const tokenPattern = /[a-z]+/; const token = "${github}";`,
+    `const hasToken = /^${FAKE_SECRET}$/.test(value);`,
+    `const hasTokens = /:root\\b[^}]*/.test(css); const password = "${FAKE_SECRET}";`,
+    `const token = /${FAKE_SECRET}/${FAKE_SECRET};`,
+  ]) {
+    const findings = scanDiff(`+++ b/src/check.js\n+${added}`);
+    assert.equal(findings.length, 1);
+    assert.equal(JSON.stringify(findings).includes(FAKE_SECRET), false);
+  }
+  // In a configuration file the same shape is a literal value.
+  assert.equal(scanDiff(`+++ b/.env\n+API_TOKEN=/${FAKE_SECRET.slice(0, 12)}[x]/.test(y)`).length, 1);
+});
+
 test("real secrets stay blocked after the code exemption (issue 30)", () => {
   const flagged = (text) => assert.equal(scanDiff(text).length, 1, text.replaceAll(FAKE_SECRET, "<fake>"));
   flagged(`+API_TOKEN = "${FAKE_SECRET}"`);

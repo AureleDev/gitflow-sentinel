@@ -84,8 +84,8 @@ preceding `cd` (also inside a subshell or `sh -c`) are followed.
 ## Secret detection
 
 A value assigned to a name containing `token`, `secret`, `password`… is reported
-when it looks random. Code is not a value: function calls and, in source files,
-bare identifiers are ignored. Quoted strings and unquoted values in `.env`, YAML,
+when it looks random. Code is not a value: function calls, JavaScript regex
+literals and, in source files, bare identifiers are ignored. Quoted strings and unquoted values in `.env`, YAML,
 shell and similar files always remain candidates. Known key formats are reported
 everywhere.
 

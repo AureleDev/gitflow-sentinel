@@ -25,7 +25,7 @@ All notable changes to this project are documented here. The format is based on
   an output that hosts ignore; `warnDelivery` selects the channel (#18).
 - The session-start orientation is injected in the agent's context, also when
   the session starts in a subfolder (#19).
-- Code such as `tokens = tokenize(query)` is no longer reported as a secret, and
+- Code such as `tokens = tokenize(query)` or `hasTokens = /…/.test(css)` is no longer reported as a secret, and
   Sentinel's own runtime is scanned like any other file (#30).
 - Commands are judged with the repository they target (`git -C`, `--git-dir`,
   `cd … &&`) instead of the session folder.

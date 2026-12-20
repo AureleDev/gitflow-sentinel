@@ -54,11 +54,25 @@ const NAME = "[A-Za-z_$][\\w$]*(?:(?:\\?\\.|\\.|::|->)[\\w$]+)*[!?]?";
 const CALL_RE = new RegExp(`^${OPERATORS}${NAME}[(\\[<{]`);
 const IDENTIFIER_RE = new RegExp(`^${OPERATORS}${NAME}[)\\]}>,;:]*$`);
 
+// A JavaScript regex literal: `/…/` with at least one regex metacharacter, so a
+// base64 value that merely starts with a slash does not qualify. Followed by a
+// method call it is recognizable anywhere; alone (or cut at a space or quote),
+// only in a source file.
+const REGEX_RE = new RegExp(`^${OPERATORS}/(?![/*])(?=.*[\\\\[(^$|*?{])`);
+const REGEX_CALL_RE = /\/[a-z]*\??\.(?:test|exec|source|flags|lastIndex|toString|\[?Symbol)\b/;
+// A long run mixing letters and digits inside a pattern may be a pasted key.
+const KEY_RUN_RE = /(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{16,}/;
+
+function isRegexLiteral(value, file) {
+  return REGEX_RE.test(value) && !KEY_RUN_RE.test(value) &&
+    (CODE_FILE.test(file) || REGEX_CALL_RE.test(value));
+}
+
 // `tokens = tokenize(query)` assigns the result of code, not a secret. Only an
 // unquoted value can be code; a quoted one is always a literal candidate.
 function isCode(value, file) {
   if (LITERAL_FILE.test(file)) return false;
-  return CALL_RE.test(value) || (CODE_FILE.test(file) && IDENTIFIER_RE.test(value));
+  return CALL_RE.test(value) || isRegexLiteral(value, file) || (CODE_FILE.test(file) && IDENTIFIER_RE.test(value));
 }
 
 // Values that look high-entropy but are benign — avoid blocking real commits.

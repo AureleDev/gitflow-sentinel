@@ -1,4 +1,4 @@
-# managed-by: gitflow-sentinel; guardrails-version: 0.0.3-alpha.4
+# managed-by: gitflow-sentinel; guardrails-version: 0.0.3-alpha.5
 name: gitflow-policy
 on:
   pull_request:

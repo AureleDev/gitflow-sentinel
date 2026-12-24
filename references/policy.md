@@ -8,6 +8,7 @@ changes them in `.gitflow-sentinel.json` (see `configuration.md`).
 ```text
 feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert/*  ->  dev   (PR)
 codex|claude|opencode/*                                          ->  dev   (PR)
+dependabot/*                                                     ->  dev   (PR)
 hotfix/*                                                         ->  dev or main, with approval
 release/*                                                        ->  main, milestone promotion
 dev                                                              ->  main, validated milestones (PR)
@@ -29,7 +30,10 @@ branch create/switch with a dirty worktree
 ## Decision codes
 
 The policy engine returns decisions with stable codes. Blocks exit the hook with
-code 2; warns print only.
+code 2 and hand their message to the agent. Warnings let the command run and are
+added to the agent's context (`hookSpecificOutput.additionalContext`) and shown
+to the person (`systemMessage`). `warnDelivery` changes that: `ask` also requests
+a confirmation in Claude Code, `stderr` keeps warnings in the host log only.
 
 | Code | Level | Trigger |
 |------|-------|---------|
@@ -54,9 +58,36 @@ code 2; warns print only.
 | `TAG_OP` / `RELEASE_OP` | warn/block (per `tagProtection`) | tag create/delete/push and `gh release` create/edit/delete |
 | `COMMIT_FORMAT` | warn/block (per `conventionalCommits`) | `-m` message not Conventional Commits |
 | `DETACHED_HEAD` | warn | commit/mutation on a detached HEAD (work lands on no branch) |
-| `WORKTREE` | warn | `git worktree` used (isolation reminder) |
+| `WORKTREE_OUTSIDE_ROOT` | block | `git worktree add`/`move` to a path outside `worktreeRoot` and `agentWorktreeRoots`; the message gives the corrected command |
+| `WORKTREE_LIMIT` | block | `git worktree add` when `maxWorktrees` secondary worktrees are already active; the message lists them |
+| `WORKTREE_DISABLED` | block | `git worktree add` while `worktreesAllowed` is `false` |
+| `WORKTREE_FORCE_DIRTY` | block | `git worktree remove --force` on a worktree with uncommitted files |
+| `WORKTREE_UNVERIFIED` | warn | the worktree path is computed by the shell and cannot be checked |
 | `BRANCH_DELETE` | warn | local/remote branch deletion |
 | `NO_REMOTE` / `NO_UPSTREAM` | warn | push with no remote / no upstream |
+
+`git worktree list`, `prune` and a plain `remove` produce no decision.
+
+## Which repository is judged
+
+Each command is judged with the branch, staged files and `.gitflow-sentinel.json`
+of the repository it targets: `git -C <path>`, `--git-dir`, `GIT_DIR=` and a
+preceding `cd` (also inside a subshell or `sh -c`) are followed.
+
+- A linked worktree of the session project shares the project policy.
+- A repository without `.gitflow-sentinel.json` has no branch policy. Only
+  `SECRET_STAGED`, `NO_VERIFY` and `HOOKSPATH_TAMPER` apply there; `gh` commands
+  keep the session project's policy.
+- When the path cannot be known beforehand (a variable, a folder the same
+  command creates), the session repository is used.
+
+## Secret detection
+
+A value assigned to a name containing `token`, `secret`, `password`… is reported
+when it looks random. Code is not a value: function calls, JavaScript regex
+literals and, in source files, bare identifiers are ignored. Quoted strings and unquoted values in `.env`, YAML,
+shell and similar files always remain candidates. Known key formats are reported
+everywhere.
 
 ## Override semantics
 
@@ -103,7 +134,9 @@ contract holds after any change to the engine or config:
 - `gh pr merge` / `gh api …/pulls/N/merge` → block without override; write-ish `gh api` (refs/protection/releases) → block;
 - staged `.env` or secret pattern on commit → block, **never overridable**;
 - tag/`gh release` → warn or block per `tagProtection`; commit on detached HEAD → warn;
-- non-Conventional `-m` message → warn or block per `conventionalCommits`; `git worktree` → warn.
+- non-Conventional `-m` message → warn or block per `conventionalCommits`;
+- `git worktree add` outside the agreed folder or beyond the limit → block; inside → allow;
+- a command aimed at another repository (`git -C`, `cd … &&`) → judged with that repository;
 - direct edits outside the current worktree → allow; missing/inside targets on a protected branch → block;
 - `/dev/null`, `nul` and `$null` redirections → allow, while real file redirections → block on protected branches;
 - pushing a short branch to its own remote branch → allow so an open PR can be completed;

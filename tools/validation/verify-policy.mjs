@@ -114,7 +114,8 @@ expectNoBlock("PR feat->dev allowed", { config, state: st({ branch: "feat/x" }),
 expectNoBlock("commit on feat allowed", { config, state: st({ branch: "feat/x" }), segments: seg("git commit -m 'feat: x'") });
 expectNoBlock("override bypasses block", { config, state: st({ branch: "dev" }), segments: seg("git commit -m x # GITFLOW_OVERRIDE=explicit: r"), hasOverride: true });
 expectWarn("non-conventional message warns", { config, state: st({ branch: "feat/x" }), segments: seg("git commit -m 'stuff'") }, "COMMIT_FORMAT");
-expectWarn("worktree warns", { config, state: st({ branch: "feat/x" }), segments: seg("git worktree add ../wt feat/x") }, "WORKTREE");
+expectBlock("worktree outside the agreed folder blocked", { config, state: st({ branch: "feat/x" }), segments: seg("git worktree add ../wt feat/x") }, "WORKTREE_OUTSIDE_ROOT");
+expectNoBlock("worktree inside the agreed folder allowed", { config: { ...config, worktreeRoot: "../agreed" }, state: st({ branch: "feat/x" }), segments: seg("git worktree add ../agreed/wt feat/x") });
 expectBlock("inside direct edit on protected branch blocked", {
   config,
   state: st({ branch: "main" }),

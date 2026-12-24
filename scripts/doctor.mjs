@@ -113,6 +113,8 @@ function main() {
     ".gitflow-sentinel/core/config.mjs",
     ".gitflow-sentinel/core/secrets.mjs",
     ".gitflow-sentinel/core/external.mjs",
+    ".gitflow-sentinel/core/host-output.mjs",
+    ".gitflow-sentinel/core/target.mjs",
     ".gitflow-sentinel/activate.mjs",
     ".gitflow-sentinel/hooks/guard.mjs",
     ".gitflow-sentinel/hooks/session-start.mjs",

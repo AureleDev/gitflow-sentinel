@@ -49,6 +49,36 @@ function commandFrom(node) {
   );
 }
 
+function workdirFrom(node) {
+  return firstString(
+    node?.parameters?.workdir, node?.tool_input?.workdir, node?.input?.workdir,
+    node?.arguments?.workdir, node?.workdir,
+  );
+}
+
+// Every command paired with the directory it runs in. A batch may give each
+// nested call its own workdir, so one directory for the whole event is wrong.
+export function commandCalls(event) {
+  const calls = [];
+  const seen = new Set();
+  const visit = (node, inherited, depth = 0) => {
+    if (!node || typeof node !== "object" || depth > 6) return;
+    const own = workdirFrom(node);
+    const workdir = own ? path.resolve(inherited, own) : inherited;
+    for (const source of [node, node.tool_input, node.input]) {
+      const command = commandFrom(source).trim();
+      const key = JSON.stringify([command, workdir]);
+      if (!command || seen.has(key)) continue;
+      seen.add(key);
+      calls.push({ command, workdir });
+    }
+    const nests = node?.tool_input?.tool_uses ?? node?.input?.tool_uses ?? node?.tool_uses ?? [];
+    if (Array.isArray(nests)) for (const nested of nests) visit(nested, workdir, depth + 1);
+  };
+  visit(event, firstString(event?.cwd) || process.cwd());
+  return calls;
+}
+
 // Walk every nested tool_uses array at any depth so a batch-of-batches payload
 // does not hide a deep command from the guard.
 function collectNested(node, out, depth = 0) {
@@ -92,7 +122,7 @@ export function filePaths(event) {
   return [...new Set(out)];
 }
 
-function canonicalPath(value) {
+export function canonicalPath(value) {
   let current = path.resolve(value);
   const suffix = [];
   while (!existsSync(current)) {
@@ -132,9 +162,11 @@ export function cwd(event) {
   ) || process.cwd();
 }
 
-// Best-effort runtime label, used only for friendlier messaging. Blocking works
-// the same way (exit 2 + stderr) regardless of platform.
+// Best-effort runtime label, used to pick a supported output shape for
+// warnings. Blocking works the same way (exit 2 + stderr) on every platform.
+// `turn_id` is documented as a Codex-only extension of the shared payload.
 export function platform(event) {
+  if (event?.turn_id) return "codex";
   if (event?.hook_event_name || event?.session_id || toolName(event) === "Bash") return "claude";
   if (toolName(event).startsWith("functions.") || event?.tool_uses) return "codex";
   return "generic";

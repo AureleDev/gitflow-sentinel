@@ -132,6 +132,10 @@ const GIT_VALUE_OPTS = new Set(["-C", "--git-dir", "--work-tree", "--namespace",
 
 function parseGitInvocation(rest) {
   const configOverrides = [];
+  // Where this invocation really operates: `-C` is cumulative, `--git-dir`
+  // selects another repository outright (see core/target.mjs).
+  const changeDirs = [];
+  let gitDir = "";
   let i = 0;
   while (i < rest.length) {
     const t = rest[i];
@@ -141,6 +145,8 @@ function parseGitInvocation(rest) {
       continue;
     }
     if (GIT_VALUE_OPTS.has(t)) {
+      if (t === "-C" && rest[i + 1]) changeDirs.push(rest[i + 1]);
+      if (t === "--git-dir") gitDir = rest[i + 1] || "";
       i += 2;
       continue;
     }
@@ -149,6 +155,7 @@ function parseGitInvocation(rest) {
       t.startsWith("--namespace=") || t.startsWith("--super-prefix=") ||
       t.startsWith("--exec-path=")
     ) {
+      if (t.startsWith("--git-dir=")) gitDir = t.slice("--git-dir=".length);
       i += 1;
       continue;
     }
@@ -159,7 +166,7 @@ function parseGitInvocation(rest) {
     }
     break; // first non-option token is the subcommand
   }
-  return { subcommand: rest[i] || "", args: rest.slice(i + 1), configOverrides };
+  return { subcommand: rest[i] || "", args: rest.slice(i + 1), configOverrides, changeDirs, gitDir };
 }
 
 const GH_VALUE_OPTS = new Set(["--repo", "-R", "--hostname"]);
@@ -198,6 +205,8 @@ export function analyzeSegment(raw) {
 
   if (program === "git") {
     seg.git = parseGitInvocation(eff.slice(1));
+    const envGitDir = tokens.slice(0, tokens.length - eff.length).find((t) => t.startsWith("GIT_DIR="));
+    if (envGitDir && !seg.git.gitDir) seg.git.gitDir = envGitDir.slice("GIT_DIR=".length);
   } else if (program === "gh") {
     seg.gh = parseGhInvocation(eff.slice(1));
   }
@@ -263,24 +272,98 @@ function nestedCommands(seg) {
   return out;
 }
 
-export function analyze(raw, _depth = 0) {
+const CHANGE_DIR = new Set(["cd", "chdir", "pushd", "set-location", "push-location", "sl"]);
+const RESTORE_DIR = new Set(["popd", "pop-location"]);
+
+// True when the path cannot be known without running the shell ($VAR, %VAR%,
+// substitutions, globs). Callers then fall back to the session repository.
+export function isDynamicPath(value) {
+  return /[$`%*?]/.test(String(value || ""));
+}
+
+// The directory a segment moves the shell to: undefined = it does not move,
+// null = it moves somewhere unknowable, "-" = back to the previous directory.
+function directoryChange(seg) {
+  const program = seg.program.toLowerCase();
+  if (RESTORE_DIR.has(program)) return "-";
+  if (!CHANGE_DIR.has(program)) return undefined;
+  const args = seg.eff.slice(1).filter((a) => a === "-" || !a.startsWith("-"));
+  if (args.length > 1 && args[0].toLowerCase() === "/d") args.shift(); // cmd: cd /d X
+  const target = args[0] || "~";
+  return isDynamicPath(target) ? null : target;
+}
+
+function applyDirectory(dirs, target) {
+  if (target === null) return null;
+  if (/^(?:[\\/~]|[A-Za-z]:)/.test(target)) return [target];
+  return dirs === null ? null : [...dirs, target];
+}
+
+// Number of `)` that close a subshell opened in an earlier segment.
+function unmatchedClosers(text) {
+  let quote = null;
+  let open = 0;
+  let closers = 0;
+  for (const ch of text) {
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'" || ch === "`") quote = ch;
+    else if (ch === "(") open += 1;
+    else if (ch === ")") {
+      if (open) open -= 1;
+      else closers += 1;
+    }
+  }
+  return closers;
+}
+
+// Every segment carries `dirs`: the chain of directories the shell entered
+// before running it (`cd other && git commit`), or null when unknowable.
+export function analyze(raw, _depth = 0, _dirs = []) {
   if (_depth > 6) return []; // guard against pathological nesting
   const out = [];
   const seen = new Set();
-  for (const seg of splitSegments(raw)) {
-    const a = analyzeSegment(seg);
-    if (!seen.has(a.raw)) {
-      seen.add(a.raw);
-      out.push(a);
+  const add = (seg) => {
+    // The same text in two directories is two different commands.
+    const key = JSON.stringify([seg.raw, seg.dirs]);
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(seg);
+  };
+  const subshells = [];
+  let dirs = _dirs;
+  let previous = _dirs;
+  let heredocEnd = "";
+
+  for (const segment of splitSegments(raw)) {
+    let text = segment;
+    while (/^(?:\(|\{\s)/.test(text)) {
+      if (text[0] === "(") subshells.push(dirs);
+      text = text.slice(1).trimStart();
     }
+    const closers = unmatchedClosers(text);
+    for (let i = 0; i < closers && text.endsWith(")"); i += 1) text = text.slice(0, -1).trimEnd();
+
+    const a = analyzeSegment(text);
+    a.dirs = dirs;
+    if (text) add(a);
     for (const inner of nestedCommands(a)) {
-      for (const innerSeg of analyze(inner, _depth + 1)) {
-        if (!seen.has(innerSeg.raw)) {
-          seen.add(innerSeg.raw);
-          out.push(innerSeg);
-        }
-      }
+      for (const innerSeg of analyze(inner, _depth + 1, dirs)) add(innerSeg);
     }
+
+    if (heredocEnd) {
+      // Heredoc bodies are text: a "cd" written there moves nothing.
+      if (segment === heredocEnd) heredocEnd = "";
+    } else {
+      const change = directoryChange(a);
+      if (change === "-") [dirs, previous] = [previous, dirs];
+      else if (change !== undefined) {
+        previous = dirs;
+        dirs = applyDirectory(dirs, change);
+      }
+      heredocEnd = text.match(/<<-?\s*["']?(\w+)["']?/)?.[1] || "";
+    }
+    for (let i = 0; i < closers && subshells.length; i += 1) dirs = subshells.pop();
   }
   return out;
 }
@@ -483,8 +566,32 @@ export function isGhRelease(seg) {
   return Boolean(seg.gh && seg.gh.group === "release" && ["create", "delete", "edit"].includes(seg.gh.subcommand));
 }
 
-export function isWorktree(seg) {
-  return Boolean(seg.git && seg.git.subcommand === "worktree");
+const WORKTREE_VALUE_FLAGS = /^(?:-[a-z]*[bB]|--reason)$/;
+
+// Structured view of `git worktree <action>`, or null for anything else.
+// `path` is the directory being created (add), targeted (remove) or the
+// destination (move).
+export function worktreeOp(seg) {
+  if (!seg.git || seg.git.subcommand !== "worktree") return null;
+  const [action = "", ...args] = seg.git.args;
+  const positionals = [];
+  let newBranch = "";
+  let literal = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (!literal && arg === "--") literal = true;
+    else if (!literal && action === "add" && WORKTREE_VALUE_FLAGS.test(arg)) {
+      if (arg !== "--reason") newBranch = args[i + 1] || "";
+      i += 1;
+    } else if (literal || !arg.startsWith("-")) positionals.push(arg);
+  }
+  return {
+    action,
+    path: (action === "move" ? positionals[1] : positionals[0]) || "",
+    base: action === "add" ? positionals[1] || "" : "",
+    newBranch,
+    force: args.some((a) => a === "--force" || /^-[a-z]*f[a-z]*$/.test(a)),
+  };
 }
 
 export function commitMessage(seg) {
@@ -531,6 +638,12 @@ function redirectsToFile(raw) {
     if (!["/dev/null", "nul", "$null"].includes(target.toLowerCase())) return true;
   }
   return false;
+}
+
+// A write whose operands all stay below the current directory. Anything that
+// names an absolute, parent, home or computed path might land elsewhere.
+export function writesStayLocal(seg) {
+  return !/(?:^|[\s=>"'])(?:[\\/~]|[A-Za-z]:|%)|\.\.|\$/.test(seg.raw.replace(/\/dev\/null|\$null/gi, ""));
 }
 
 export function isShellFileWrite(seg) {

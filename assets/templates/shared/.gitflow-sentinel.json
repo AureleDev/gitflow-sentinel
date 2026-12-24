@@ -7,7 +7,7 @@
   "shortBranchPrefixes": ["feat", "fix", "docs", "style", "refactor", "perf", "test", "build", "ci", "chore", "revert", "codex", "claude", "opencode"],
   "commitTypes": ["feat", "fix", "docs", "style", "refactor", "perf", "test", "build", "ci", "chore", "revert"],
   "prRoutes": {
-    "dev": ["feat/*", "fix/*", "docs/*", "style/*", "refactor/*", "perf/*", "test/*", "build/*", "ci/*", "chore/*", "revert/*", "codex/*", "claude/*", "opencode/*", "hotfix/*"],
+    "dev": ["feat/*", "fix/*", "docs/*", "style/*", "refactor/*", "perf/*", "test/*", "build/*", "ci/*", "chore/*", "revert/*", "codex/*", "claude/*", "opencode/*", "hotfix/*", "dependabot/*"],
     "main": ["dev", "release/*", "hotfix/*"]
   },
   "conventionalCommits": "warn",
@@ -16,6 +16,8 @@
   "tagProtection": "warn",
   "worktreesAllowed": true,
   "worktreeRoot": "{{WORKTREE_ROOT}}",
+  "maxWorktrees": 3,
+  "warnDelivery": "context",
   "delegateScanners": true,
   "policyDocPath": "CONTRIBUTING.md",
   "overrideMarker": "GITFLOW_OVERRIDE=explicit"

@@ -38,7 +38,8 @@
       "revert/*",
       "codex/*",
       "claude/*",
-      "opencode/*"
+      "opencode/*",
+      "dependabot/*"
     ],
     "main": [
       "dev",
@@ -58,5 +59,6 @@
     "ci",
     "chore",
     "revert"
-  ]
+  ],
+  "worktreeRoot": "../gitflow-sentinel-worktrees"
 }

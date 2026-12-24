@@ -175,7 +175,11 @@ ${steps.join("\n")}
 `;
 }
 
-function dependabot(snapshot) {
+// Exact shape written by Sentinel up to 0.0.3-alpha.4. It opened weekly pull
+// requests toward the default branch; only an unedited copy is replaced.
+const LEGACY_DEPENDABOT = /^# managed-by: gitflow-sentinel\nversion: 2\nupdates:\n(?: {2}- package-ecosystem: "[\w-]+"\n {4}directory: "\/"\n {4}schedule:\n {6}interval: "weekly"\n {4}open-pull-requests-limit: 5\n)+$/;
+
+function dependabot(snapshot, config) {
   const ecosystems = [];
   const managers = snapshot.technology.packageManagers;
   if (managers.some((name) => ["npm", "pnpm", "yarn", "bun"].includes(name))) ecosystems.push("npm");
@@ -185,9 +189,13 @@ function dependabot(snapshot) {
   ecosystems.push("github-actions");
   const updates = [...new Set(ecosystems)].map((ecosystem) => `  - package-ecosystem: "${ecosystem}"
     directory: "/"
+    target-branch: "${config.vcs.integrationBranch}"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5`).join("\n");
+      interval: "monthly"
+    open-pull-requests-limit: 2
+    groups:
+      minor-and-patch:
+        update-types: ["minor", "patch"]`).join("\n");
   return `# managed-by: gitflow-sentinel
 version: 2
 updates:
@@ -273,11 +281,15 @@ function parseJsonFile(file, label) {
   }
 }
 
+function defaultWorktreeRoot(config) {
+  return `../${config.project.name.replace(/[\\/:]+/g, "-")}-worktrees`;
+}
+
 function guardrailContext(root, config) {
   return {
     projectName: config.project.name,
     guardrailsVersion: content(path.join(TEMPLATE_ROOT, "runtime", ".gitflow-sentinel", "VERSION")).trim(),
-    worktreeRoot: `../${config.project.name}-worktrees`,
+    worktreeRoot: defaultWorktreeRoot(config),
     overrideMarker: "GITFLOW_OVERRIDE=explicit",
     stableBranch: config.vcs.stableBranch,
     integrationBranch: config.vcs.integrationBranch,
@@ -299,7 +311,9 @@ function guardrailPatch(root, config) {
   const commitTypes = Object.prototype.hasOwnProperty.call(existing, "commitTypes")
     ? existing.commitTypes
     : conventionalPrefixes;
-  const shortRoutes = prefixes.map((prefix) => `${prefix}/*`);
+  // Dependabot names its own branches: accept them as pull-request heads toward
+  // the integration branch without making the prefix available to people.
+  const shortRoutes = [...prefixes, "dependabot"].map((prefix) => `${prefix}/*`);
   return {
     version: 1,
     stableBranch: config.vcs.stableBranch,
@@ -308,6 +322,7 @@ function guardrailPatch(root, config) {
     legacyBranch: config.vcs.legacyBranch,
     shortBranchPrefixes: prefixes,
     commitTypes,
+    worktreeRoot: existing.worktreeRoot || defaultWorktreeRoot(config),
     prRoutes: {
       ...(existing.prRoutes || {}),
       [config.vcs.integrationBranch]: shortRoutes,
@@ -590,8 +605,20 @@ Use the \`configure-project\` skill for repository-foundation changes.`, "Add a 
     }
   }
 
-  if (modules.has("dependencies") && !snapshot.automation.dependabot) {
-    fileAction(root, actions, "dependencies", ".github/dependabot.yml", dependabot(snapshot), { description: "Configure weekly dependency and GitHub Actions updates." });
+  if (modules.has("dependencies")) {
+    const file = [".github/dependabot.yml", ".github/dependabot.yaml"].find((name) => existsSync(path.join(root, name)));
+    const existing = file ? content(path.join(root, file)).replace(/\r\n/g, "\n") : "";
+    if (!file || LEGACY_DEPENDABOT.test(existing)) {
+      fileAction(root, actions, "dependencies", file || ".github/dependabot.yml", dependabot(snapshot, config), {
+        description: `Configure grouped monthly dependency updates toward ${config.vcs.integrationBranch}.`,
+      });
+    } else if (config.vcs.integrationBranch !== config.vcs.stableBranch && !/^\s*target-branch:/m.test(existing)) {
+      recommendations.push({
+        module: "dependencies",
+        severity: "decision",
+        message: `${file} is customized and sets no target-branch; add target-branch: "${config.vcs.integrationBranch}" so updates do not bypass the integration branch.`,
+      });
+    }
   }
 
   if (modules.has("security") && config.profile === "hardened") {

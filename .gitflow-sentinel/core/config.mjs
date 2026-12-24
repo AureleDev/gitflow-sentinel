@@ -40,7 +40,7 @@ export const DEFAULTS = {
   commitTypes: DEFAULT_COMMIT_TYPES.slice(),
   // Which head branches may open a PR against which base. "*" suffix = prefix.
   prRoutes: {
-    dev: ["feat/*", "fix/*", "docs/*", "style/*", "refactor/*", "perf/*", "test/*", "build/*", "ci/*", "chore/*", "revert/*", "codex/*", "claude/*", "opencode/*", "hotfix/*"],
+    dev: ["feat/*", "fix/*", "docs/*", "style/*", "refactor/*", "perf/*", "test/*", "build/*", "ci/*", "chore/*", "revert/*", "codex/*", "claude/*", "opencode/*", "hotfix/*", "dependabot/*"],
     main: ["dev", "release/*", "hotfix/*"],
   },
   // Conventional Commits enforcement: "off" | "warn" | "block". Booleans are
@@ -58,10 +58,19 @@ export const DEFAULTS = {
   // Tag & release governance: "off" | "warn" | "block" for pushing tags and
   // cutting releases (often a production-deploy trigger).
   tagProtection: "warn",
-  worktreesAllowed: true, // allowed but only under worktreeRoot with approval
-  // Where isolated worktrees should live. Empty means "derive at install time";
-  // a runtime fallback message is used if it is still empty.
+  // false blocks every `git worktree add`.
+  worktreesAllowed: true,
+  // The only place new worktrees may be created, relative to the main checkout.
+  // Empty means "../<main checkout folder>-worktrees".
   worktreeRoot: "",
+  // Additional accepted locations, for checkouts managed by an agent host.
+  agentWorktreeRoots: [".claude/worktrees"],
+  // Maximum number of active secondary worktrees, agent ones included.
+  maxWorktrees: 3,
+  // How non-blocking warnings reach the agent: "context" injects them in its
+  // context, "ask" also requests a human confirmation (Claude Code only; other
+  // hosts fall back to "context"), "stderr" keeps them in the host log.
+  warnDelivery: "context",
   // When true, defer to gitleaks / git-secrets / commitlint if they are present
   // and configured, using the built-in checks only as a fallback. This makes the
   // engine cooperate with best-in-class tools instead of duplicating weaker ones.
@@ -77,6 +86,7 @@ export const DEFAULTS = {
 };
 
 const TRI_STATE = new Set(["off", "warn", "block"]);
+const WARN_DELIVERY = new Set(["context", "ask", "stderr"]);
 
 export function validateConfig(input) {
   const errors = [];
@@ -111,6 +121,13 @@ export function validateConfig(input) {
     }
   }
   if (input.worktreeRoot !== undefined) string("worktreeRoot", input.worktreeRoot, { allowEmpty: true });
+  if (input.agentWorktreeRoots !== undefined) stringArray("agentWorktreeRoots", input.agentWorktreeRoots, { allowEmpty: true });
+  if (input.maxWorktrees !== undefined && (!Number.isInteger(input.maxWorktrees) || input.maxWorktrees < 0)) {
+    add("maxWorktrees", "must be a non-negative integer");
+  }
+  if (input.warnDelivery !== undefined && !WARN_DELIVERY.has(input.warnDelivery)) {
+    add("warnDelivery", 'must be "context", "ask", or "stderr"');
+  }
   if (input.prRoutes !== undefined) {
     if (!input.prRoutes || typeof input.prRoutes !== "object" || Array.isArray(input.prRoutes)) {
       add("prRoutes", "must be an object mapping base branches to head patterns");
@@ -156,10 +173,17 @@ export function policyDoc(config) {
   return config.policyDocPath || "CONTRIBUTING.md";
 }
 
-// Where a worktree should be created. Falls back to a generic, repo-relative
-// location so the warning never reads "Create it under undefined".
-export function worktreeRoot(config) {
-  return config.worktreeRoot || "../<project>-worktrees";
+// Absolute folder where worktrees belong. Resolved from the MAIN checkout, so
+// the answer is the same when the command runs inside a secondary worktree.
+export function worktreeRoot(config, mainRoot) {
+  return path.resolve(mainRoot, config.worktreeRoot || `../${path.basename(path.resolve(mainRoot))}-worktrees`);
+}
+
+export function acceptedWorktreeRoots(config, mainRoot) {
+  return [
+    worktreeRoot(config, mainRoot),
+    ...(config.agentWorktreeRoots || []).map((dir) => path.resolve(mainRoot, dir)),
+  ];
 }
 
 function deepMerge(base, override) {

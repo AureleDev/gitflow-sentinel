@@ -482,6 +482,23 @@ export function disablesHooks(seg) {
   return false;
 }
 
+// Shell redirections are not arguments of the command they follow. `2>&1` is
+// cut at the `&` by splitSegments, which leaves a bare `2>` behind.
+function withoutRedirections(args) {
+  const out = [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (/^\d?>>?$/.test(args[i])) i += 1;
+    else if (!/^\d?>>?(?:\/dev\/null|nul|\$null)$/i.test(args[i])) out.push(args[i]);
+  }
+  return out;
+}
+
+const CONFIG_READ_FLAGS = ["--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list"];
+const CONFIG_WRITE_FLAGS = [
+  "--unset", "--unset-all", "--add", "--replace-all", "--remove-section", "--rename-section", "--edit", "-e",
+];
+const CONFIG_WRITE_VERBS = ["set", "unset", "rename-section", "remove-section", "edit"];
+
 // Reconfiguring core.hooksPath neutralizes the native enforcement layer — either
 // persisted (`git config core.hooksPath …`) or per-command (`git -c
 // core.hooksPath=… …`). Reads are fine; writes are guarded.
@@ -489,10 +506,14 @@ export function tampersHooksPath(seg) {
   if (!seg.git) return false;
   if ((seg.git.configOverrides || []).some((kv) => /^core\.hooksPath=/i.test(kv))) return true;
   if (seg.git.subcommand === "config") {
-    const a = seg.git.args;
-    const setsHooks = a.some((t) => /^core\.hooksPath(=|$)/i.test(t));
-    const isRead = a.some((t) => ["--get", "--get-all", "--get-regexp", "-l", "--list"].includes(t));
-    return setsHooks && !isRead;
+    const a = withoutRedirections(seg.git.args);
+    const key = a.findIndex((t) => /^core\.hooksPath(=|$)/i.test(t));
+    if (key === -1) return false;
+    if (a[0] === "get" || a.some((t) => CONFIG_READ_FLAGS.includes(t))) return false;
+    // `git config core.hooksPath`, with nothing to store, only prints the value.
+    return a[key].includes("=") || CONFIG_WRITE_VERBS.includes(a[0]) ||
+      a.some((t) => CONFIG_WRITE_FLAGS.includes(t)) ||
+      a.slice(key + 1).some((t) => !t.startsWith("-"));
   }
   return false;
 }
@@ -542,10 +563,37 @@ export function isPrMerge(seg) {
   return Boolean(seg.gh && seg.gh.group === "pr" && seg.gh.subcommand === "merge");
 }
 
+const GH_API_VALUE_FLAGS = new Set([
+  "-H", "--header", "-f", "--raw-field", "-F", "--field", "--input", "-q", "--jq",
+  "-t", "--template", "--cache", "-p", "--preview", "--hostname",
+]);
+
+// Endpoint and method of a `gh api` call, whatever the order of its flags.
+// `explicitRead` means a method was written and every one written is GET.
+function ghApiCall(seg) {
+  const tokens = [seg.gh.subcommand, ...seg.gh.args];
+  const methods = [];
+  let path = "";
+  for (let i = 0; i < tokens.length; i += 1) {
+    const t = tokens[i];
+    const attached = t.match(/^(?:--method=|-i?X=?)(.*)$/);
+    if (attached) methods.push(attached[1] || tokens[(i += 1)] || "");
+    else if (t === "--method") methods.push(tokens[(i += 1)] || "");
+    else if (GH_API_VALUE_FLAGS.has(t)) i += 1;
+    else if (!path && !t.startsWith("-")) path = t;
+  }
+  return {
+    path,
+    method: (methods.at(-1) || "GET").toUpperCase(),
+    explicitRead: methods.length > 0 && methods.every((m) => m.toUpperCase() === "GET"),
+  };
+}
+
 // `gh api repos/<o>/<r>/pulls/<n>/merge` is the documented fallback when
-// `gh pr merge` is blocked by a runtime; guard it the same way.
+// `gh pr merge` is blocked by a runtime; guard it the same way. An explicit GET
+// on that endpoint only asks whether the PR is merged.
 export function isApiMerge(seg) {
-  if (!seg.gh || seg.gh.group !== "api") return false;
+  if (!seg.gh || seg.gh.group !== "api" || ghApiCall(seg).explicitRead) return false;
   return [seg.gh.subcommand, ...seg.gh.args].some((a) => /repos\/[^\s]+\/pulls\/\d+\/merge/.test(a));
 }
 
@@ -555,8 +603,8 @@ export function isApiMerge(seg) {
 // findings.
 export function ghApiMutation(seg) {
   if (!seg.gh || seg.gh.group !== "api" || isApiMerge(seg)) return null;
-  const path = seg.gh.subcommand || "";
-  const method = (optionValue(seg.gh.args, ["-X", "--method"]) || "GET").toUpperCase();
+  const { path, method, explicitRead } = ghApiCall(seg);
+  if (explicitRead) return null;
   const dangerousPath = /\/git\/refs/.test(path) || /\/merges?$/.test(path) || /protection/.test(path) || /\/releases/.test(path);
   if (["POST", "PUT", "PATCH", "DELETE"].includes(method) || dangerousPath) return { method, path };
   return null;

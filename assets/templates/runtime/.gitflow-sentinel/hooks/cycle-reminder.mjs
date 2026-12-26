@@ -6,8 +6,9 @@
 // happens it asks the host to continue once. A repeated Stop event carrying
 // stop_hook_active is allowed so a broken or externally blocked state cannot loop.
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { loadConfig, isShortBranch, isProtected } from "../core/config.mjs";
-import { readState, gh } from "../core/git.mjs";
+import { readState, git, gh, listWorktrees, remoteBranchTip } from "../core/git.mjs";
 
 if (process.argv.includes("--help") || process.argv.includes("-h")) {
   console.log("gitflow-sentinel Stop hook: final Git-state check at session end. Not meant to be run by hand.");
@@ -49,9 +50,48 @@ if (changedCount > 0) {
   }
 }
 
+function readPullRequest() {
+  const raw = gh(["pr", "view", "--json", "number,state,baseRefName,headRefOid,url"], workdir);
+  try { return raw ? JSON.parse(raw) : null; } catch { return null; }
+}
+
+// Only called for a branch that is unprotected, clean, merged into a long-lived
+// branch and unchanged since. The remote branch is checked on its own.
+function remindDeletion(pr, tip) {
+  const remote = git(["config", "--get", `branch.${branch}.remote`], workdir) || "origin";
+  const here = path.resolve(state.root);
+  const integrationElsewhere = listWorktrees(workdir)
+    .some((item) => item.branch === integration && path.resolve(item.path) !== here);
+  console.error(`gitflow-sentinel: PR #${pr.number} is merged and ${branch} has not moved since. Sync, then delete it:`);
+  console.error(integrationElsewhere
+    ? `  - git fetch --prune && git switch --detach ${remote}/${integration}`
+    : `  - git fetch --prune && git switch ${integration} && git pull --ff-only`);
+  console.error(`  - git branch -d ${branch}`);
+  console.error(`    (if a squash or rebase merge makes Git refuse -d, -D is safe while the tip is still ${tip.slice(0, 12)})`);
+
+  const remoteTip = remoteBranchTip(remote, branch, workdir);
+  if (remoteTip === tip) {
+    console.error(`  - git push ${remote} --delete ${branch}`);
+  } else if (remoteTip) {
+    console.error(`  - Keep ${remote}/${branch}: it moved after the merge.`);
+  } else if (remoteTip === null) {
+    console.error(`  - ${remote} could not be reached; check later whether ${branch} is still there.`);
+  }
+}
+
 if (isShortBranch(config, branch)) {
   const clean = changedCount === 0;
-  if (!state.remotes) {
+  // Read first: once GitHub has deleted a merged branch its upstream is gone,
+  // and "push it again" would be the wrong advice.
+  const pr = state.remotes ? readPullRequest() : null;
+  const tip = git(["rev-parse", "HEAD"], workdir);
+  const deletable = clean && !isProtected(config, branch) && pr?.state === "MERGED" &&
+    [integration, config.stableBranch].includes(pr.baseRefName) && pr.headRefOid === tip;
+
+  if (deletable) {
+    remindDeletion(pr, tip);
+    incompleteClosure = true;
+  } else if (!state.remotes) {
     console.error("gitflow-sentinel: incomplete closure — no remote, so this branch cannot be reviewed on GitHub.");
     incompleteClosure = incompleteClosure || clean;
   } else if (!state.upstream) {
@@ -61,10 +101,6 @@ if (isShortBranch(config, branch)) {
     console.error(`gitflow-sentinel: incomplete closure — ${branch} has local commits not pushed to ${state.upstream}.`);
     incompleteClosure = incompleteClosure || clean;
   } else {
-    const prRaw = gh(["pr", "view", "--json", "number,state,baseRefName,url"], workdir);
-    let pr = null;
-    try { pr = prRaw ? JSON.parse(prRaw) : null; } catch { pr = null; }
-
     if (!pr) {
       console.error("gitflow-sentinel: incomplete closure — no PR could be verified. Open or update a PR toward " + integration + ".");
       console.error("  - If gh is not authenticated, run gh auth status and verify the PR manually.");
@@ -77,6 +113,7 @@ if (isShortBranch(config, branch)) {
     } else if (pr.state === "MERGED") {
       console.error(`gitflow-sentinel: PR #${pr.number} is merged. Finish local sync before new work:`);
       console.error(`  - git fetch --prune && git switch ${integration} && git pull --ff-only`);
+      if (pr.headRefOid !== tip) console.error(`  - Keep ${branch}: its last commit is not the one that was merged.`);
       incompleteClosure = true;
     } else {
       console.error(`gitflow-sentinel: incomplete closure — PR #${pr.number ?? "?"} is ${pr.state}/${pr.baseRefName}, expected OPEN/${integration}.`);

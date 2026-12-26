@@ -38,7 +38,7 @@ a confirmation in Claude Code, `stderr` keeps warnings in the host log only.
 | Code | Level | Trigger |
 |------|-------|---------|
 | `NO_VERIFY` | block (non-overridable) | `git commit/push --no-verify` or `-n` — disables every native hook at once |
-| `HOOKSPATH_TAMPER` | block (non-overridable) | `git config core.hooksPath …` or `git -c core.hooksPath=…` — neutralizes the native layer |
+| `HOOKSPATH_TAMPER` | block (non-overridable) | `git config core.hooksPath <value>` (or `unset`, `--unset`) or `git -c core.hooksPath=…` — neutralizes the native layer. Reading the value is allowed |
 | `DIRECT_EDIT_PROTECTED` | block | apply_patch/edit/write tool targets this repository on a protected branch |
 | `MUTATION_PROTECTED` | block | git add/commit/merge/reset/… or shell write on a protected branch |
 | `CREATE_DIRTY` | block | branch creation with a dirty worktree |
@@ -53,7 +53,7 @@ a confirmation in Claude Code, `stderr` keeps warnings in the host log only.
 | `PR_TO_LEGACY` | block | PR base is the legacy branch |
 | `PR_ROUTE` | block | head→base route not allowed by `prRoutes` |
 | `PR_MERGE` | block | `gh pr merge` / API merge without the override marker |
-| `GH_API_WRITE` | block | write-ish `gh api` (refs, branch protection, releases) outside the merge path |
+| `GH_API_WRITE` | block | write-ish `gh api` (refs, branch protection, releases) outside the merge path. A call with an explicit `-X GET` / `--method GET` is a read, for this rule and for `PR_MERGE` |
 | `SECRET_STAGED` | block (non-overridable) | staged `.env*` file or secret-looking added line — the marker can never let a secret through |
 | `TAG_OP` / `RELEASE_OP` | warn/block (per `tagProtection`) | tag create/delete/push and `gh release` create/edit/delete |
 | `COMMIT_FORMAT` | warn/block (per `conventionalCommits`) | `-m` message not Conventional Commits |
@@ -142,4 +142,7 @@ contract holds after any change to the engine or config:
 - pushing a short branch to its own remote branch → allow so an open PR can be completed;
 - the Stop hook blocks one incomplete closure attempt, then accepts a repeated
   `stop_hook_active` event so the agent can report an external blocker without
-  entering an unbounded loop.
+  entering an unbounded loop;
+- once the PR of the current short branch is merged and the branch has not moved
+  since, the Stop hook asks to delete it locally, and on the remote if that tip
+  is unchanged too. Protected, dirty or unmerged branches are never named.

@@ -32,6 +32,22 @@ export function isRepo(cwd = ".") {
   return Boolean(git(["rev-parse", "--show-toplevel"], cwd));
 }
 
+// Commit a remote holds for a branch: "" when the branch is gone, null when the
+// remote could not be asked (offline, no access, too slow).
+export function remoteBranchTip(remote, branch, cwd = ".") {
+  try {
+    const out = execFileSync("git", ["-C", cwd, "ls-remote", "--heads", remote, `refs/heads/${branch}`], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 10_000,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    }).trim();
+    return out.split(/\s+/)[0] || "";
+  } catch {
+    return null;
+  }
+}
+
 // One round-trip that gathers everything the policy engine needs. Bundling the
 // reads keeps hook latency low and the call sites simple. `status --porcelain
 // --branch` folds what used to be two separate `git status` calls (plain

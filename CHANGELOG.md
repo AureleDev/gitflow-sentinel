@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- The Stop hook now asks to delete a merged branch, locally and on GitHub, when
+  its last commit is still the one that was merged. It no longer asks to push
+  again a branch that GitHub deleted after the merge.
+- A `gh api` call with an explicit GET method and a plain read of
+  `core.hooksPath` are no longer blocked.
+
+### Fixed
+
+- `gh api -X DELETE <path>` (method written before the path, or `-XDELETE`) was
+  not recognized as a write.
+
 ## [0.0.3-alpha.5] — 2026-12-24
 
 ### Changed
